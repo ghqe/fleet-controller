@@ -15,6 +15,8 @@ import os
 import signal
 import sys
 import time
+import urllib.error
+import urllib.request
 import warnings
 from typing import Any
 
@@ -31,6 +33,7 @@ except ImportError as exc:  # pragma: no cover - exercised on deployment
 LOG = logging.getLogger("fleet-controller")
 STATE_VERSION = 1
 STOP = False
+ALERT_THRESHOLDS = (80, 90, 95, 100)
 
 
 class ConfigError(ValueError):
@@ -77,13 +80,24 @@ def load_config(path: str) -> dict[str, Any]:
                 "currency_symbol": str(billing.get("currency_symbol") or ""),
             },
         })
+    telegram = raw.get("telegram") if isinstance(raw.get("telegram"), dict) else {}
     interval = int(raw.get("interval_seconds") or 60)
     cache = int(raw.get("billing_cache_seconds") or 3600)
     if interval < 10:
         raise ConfigError("interval_seconds must be >= 10")
     if cache < 300:
         raise ConfigError("billing_cache_seconds must be >= 300")
-    return {"interval_seconds": interval, "billing_cache_seconds": cache, "users": norm}
+    return {
+        "interval_seconds": interval,
+        "billing_cache_seconds": cache,
+        "users": norm,
+        "telegram": {
+            "bot_token": str(telegram.get("bot_token") or ""),
+            "chat_id": str(telegram.get("chat_id") or ""),
+            "api_base_url": str(telegram.get("api_base_url") or "https://api.telegram.org").rstrip("/"),
+            "enabled": bool(telegram.get("bot_token") and telegram.get("chat_id")),
+        },
+    }
 
 
 def make_client(user: dict[str, Any], region: str | None = None) -> AcsClient:
@@ -234,6 +248,108 @@ def collect(config: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def load_alert_state(path: str) -> dict[str, Any]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_alert_state(path: str, state: dict[str, Any]) -> None:
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp.%d" % os.getpid()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def send_telegram(config: dict[str, Any], text: str) -> bool:
+    tg = config.get("telegram") or {}
+    if not tg.get("enabled"):
+        return False
+    url = "%s/bot%s/sendMessage" % (tg["api_base_url"], tg["bot_token"])
+    body = json.dumps({
+        "chat_id": tg["chat_id"],
+        "text": text,
+        "disable_web_page_preview": True,
+    }).encode("utf-8")
+    try:
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return 200 <= r.status < 300
+    except Exception as exc:
+        msg = str(exc).replace(tg["bot_token"], "***")
+        LOG.warning("telegram send failed: %s", msg[:300])
+        return False
+
+
+def alert_level(pct: float | None) -> int:
+    if pct is None:
+        return 0
+    level = 0
+    for t in ALERT_THRESHOLDS:
+        if pct >= t:
+            level = t
+    return level
+
+
+def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
+                current: dict[str, Any], alert_path: str) -> None:
+    """Send only transitions/threshold crossings; first run seeds silently."""
+    if not (config.get("telegram") or {}).get("enabled"):
+        return
+    alerts = load_alert_state(alert_path)
+    initialized = bool(alerts.get("initialized"))
+    old_status = alerts.get("status") if isinstance(alerts.get("status"), dict) else {}
+    old_level = alerts.get("traffic_level") if isinstance(alerts.get("traffic_level"), dict) else {}
+    old_error = alerts.get("error") if isinstance(alerts.get("error"), dict) else {}
+    month = dt.datetime.now().strftime("%Y-%m")
+    if alerts.get("month") != month:
+        old_level = {}
+    new_status, new_level, new_error = {}, {}, {}
+    for a in current.get("accounts") or []:
+        name = a.get("name")
+        if not name:
+            continue
+        status = str(a.get("status") or "Unknown")
+        new_status[name] = status
+        pct = a.get("traffic_percent")
+        lvl = alert_level(pct)
+        new_level[name] = lvl
+        has_error = bool(a.get("status_error") or a.get("traffic_error") or a.get("billing_error"))
+        new_error[name] = has_error
+        if not initialized:
+            continue
+        if old_status.get(name) not in (None, status):
+            send_telegram(config, "CDT %s 状态：%s → %s" %
+                          (name, old_status[name], status))
+        if lvl > int(old_level.get(name) or 0):
+            send_telegram(config, "CDT %s 流量：%s%%（%s/%sGB）" %
+                          (name, pct, a.get("traffic_gb"), a.get("traffic_limit_gb") or "?"))
+        if old_error.get(name) is not None and bool(old_error.get(name)) != has_error:
+            if has_error:
+                send_telegram(config, "CDT %s collector 报错：%s" %
+                              (name, a.get("status_error") or a.get("traffic_error") or a.get("billing_error")))
+            else:
+                send_telegram(config, "CDT %s collector 已恢复" % name)
+    write_alert_state(alert_path, {
+        "initialized": True,
+        "month": month,
+        "status": new_status,
+        "traffic_level": new_level,
+        "error": new_error,
+        "updated_at": now_iso(),
+    })
+    if not initialized:
+        LOG.info("alert state seeded silently; no startup notifications")
+
+
 def load_state(path: str) -> dict[str, Any]:
     try:
         with open(path, encoding="utf-8") as f:
@@ -254,8 +370,10 @@ def write_state(path: str, state: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def run_once(config: dict[str, Any], state_path: str) -> dict[str, Any]:
-    state = collect(config, load_state(state_path))
+def run_once(config: dict[str, Any], state_path: str, alert_path: str) -> dict[str, Any]:
+    previous = load_state(state_path)
+    state = collect(config, previous)
+    maybe_alert(config, previous, state, alert_path)
     write_state(state_path, state)
     s = state["summary"]
     LOG.info("collected %s accounts: running=%s stopped=%s errors=%s traffic=%.3fGB",
@@ -273,7 +391,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="read-only Aliyun ECS/CDT fleet collector")
     ap.add_argument("--config", default="/data/config.json")
     ap.add_argument("--state", default="/data/fleet-state.json")
+    ap.add_argument("--alert-state", default="/data/fleet-alert-state.json")
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--test-telegram", action="store_true")
     ap.add_argument("--interval", type=int, default=0)
     ap.add_argument("--billing-cache-seconds", type=int, default=0)
     ap.add_argument("--log-level", default="INFO")
@@ -289,9 +409,13 @@ def main(argv=None) -> int:
         config["interval_seconds"] = max(10, args.interval)
     if args.billing_cache_seconds:
         config["billing_cache_seconds"] = max(300, args.billing_cache_seconds)
+    if args.test_telegram:
+        ok = send_telegram(config, "fleet-controller: Telegram alert channel test")
+        print("telegram test:", "ok" if ok else "failed")
+        return 0 if ok else 1
     if args.once:
         try:
-            run_once(config, args.state)
+            run_once(config, args.state, args.alert_state)
             return 0
         except Exception as exc:
             LOG.error("collector failed: %s", exc)
@@ -302,7 +426,7 @@ def main(argv=None) -> int:
              len(config["users"]), config["interval_seconds"])
     while not STOP:
         try:
-            run_once(config, args.state)
+            run_once(config, args.state, args.alert_state)
         except Exception as exc:
             LOG.error("collector cycle failed: %s", exc)
         for _ in range(config["interval_seconds"]):

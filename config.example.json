@@ -18,5 +18,10 @@
         "currency_symbol": "$"
       }
     }
-  ]
+  ],
+  "telegram": {
+    "bot_token": "<telegram-bot-token>",
+    "chat_id": "<chat-id>",
+    "api_base_url": "https://api.telegram.org"
+  }
 }

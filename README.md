@@ -16,6 +16,10 @@ It only:
 It **never** starts/stops instances, never edits the input config, and never
 prints AK/SK.
 
+It can send Telegram alerts on status transitions, traffic threshold crossings
+(80/90/95/100%) and collector-error transitions. The first run only seeds the
+alert state silently, so startup does not spam.
+
 ## Why
 
 The existing guard does much more than the fleet needs today. This collector
@@ -80,6 +84,13 @@ python3 fleet_controller.py --once
 python3 fleet_controller.py \
   --config /data/config.json \
   --state /data/fleet-state.json
+```
+
+Alert state is kept in `/data/fleet-alert-state.json` (600). Test the channel
+without waiting for a transition:
+
+```bash
+python3 fleet_controller.py --config /data/config.json --test-telegram
 ```
 
 State shape:
