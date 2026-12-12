@@ -17,8 +17,9 @@ It **never** starts/stops instances, never edits the input config, and never
 prints AK/SK.
 
 It can send Telegram alerts on status transitions, traffic threshold crossings
-(80/90/95/100%) and collector-error transitions. The first run only seeds the
-alert state silently, so startup does not spam.
+(80/90/95/100%) and collector-error transitions. Notifications use a full
+fleet-summary format (status, public IP, traffic, bill, projection, threshold,
+evaluation) and the first run only seeds alert state silently.
 
 ## Why
 
@@ -85,6 +86,10 @@ python3 fleet_controller.py \
   --config /data/config.json \
   --state /data/fleet-state.json
 ```
+
+Bill thresholds can be supplied by a report-config file (`--report-config`,
+default `/opt/scripts/config.json`); missing thresholds default to 0.5. Paused
+state is read from `--control` (default `/data/fleet-control.json`).
 
 Alert state is kept in `/data/fleet-alert-state.json` (600). Test the channel
 without waiting for a transition:

@@ -34,6 +34,8 @@ LOG = logging.getLogger("fleet-controller")
 STATE_VERSION = 1
 STOP = False
 ALERT_THRESHOLDS = (80, 90, 95, 100)
+DEFAULT_CONTROL = "/data/fleet-control.json"
+DEFAULT_REPORT = "/opt/scripts/config.json"
 
 
 class ConfigError(ValueError):
@@ -112,7 +114,7 @@ def redact(value: Any, user: dict[str, Any]) -> str:
     return text[:500]
 
 
-def fetch_status(user: dict[str, Any]) -> str:
+def fetch_instance(user: dict[str, Any]) -> dict[str, Any]:
     req = DescribeInstancesRequest()
     req.set_protocol_type("https")
     req.set_accept_format("json")
@@ -121,7 +123,22 @@ def fetch_status(user: dict[str, Any]) -> str:
     instances = data.get("Instances", {}).get("Instance", [])
     if not instances:
         raise RuntimeError("instance not found")
-    return str(instances[0].get("Status") or "Unknown")
+    ins = instances[0]
+    public_ip = ""
+    for key in ("EipAddress", "PublicIpAddress"):
+        obj = ins.get(key) or {}
+        ips = obj.get("IpAddress") if isinstance(obj, dict) else None
+        if isinstance(ips, list) and ips:
+            public_ip = str(ips[0])
+            break
+        if isinstance(ips, str) and ips:
+            public_ip = ips
+            break
+    return {
+        "status": str(ins.get("Status") or "Unknown"),
+        "public_ip": public_ip,
+        "instance_type": str(ins.get("InstanceType") or ""),
+    }
 
 
 def fetch_traffic_gb(user: dict[str, Any]) -> float:
@@ -188,7 +205,43 @@ def previous_bill(state: dict[str, Any], name: str) -> dict[str, Any] | None:
     return None
 
 
-def collect(config: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+def load_paused(path: str) -> dict[str, bool]:
+    try:
+        d = json.load(open(path, encoding="utf-8"))
+        p = d.get("paused") if isinstance(d, dict) else None
+        return {k: bool(v) for k, v in (p or {}).items()} if isinstance(p, dict) else {}
+    except Exception:
+        return {}
+
+
+def load_thresholds(path: str) -> dict[str, dict[str, Any]]:
+    try:
+        d = json.load(open(path, encoding="utf-8"))
+    except Exception:
+        return {}
+    out = {}
+    for u in d.get("users") or []:
+        iid = str(u.get("instance_id") or "")
+        if not iid:
+            continue
+        out[iid] = {
+            "threshold": float(u.get("bill_threshold") or 0.5),
+            "symbol": str(u.get("currency") or "$"),
+        }
+    return out
+
+
+def projected_bill(amount: float | None, now: dt.datetime | None = None) -> float | None:
+    if amount is None:
+        return None
+    now = now or dt.datetime.now()
+    days = (now.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    return amount / max(1, now.day) * days.day
+
+
+def collect(config: dict[str, Any], previous: dict[str, Any],
+            paused: dict[str, bool] | None = None,
+            thresholds: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     accounts = []
     running = stopped = errors = 0
     total_traffic = 0.0
@@ -201,7 +254,10 @@ def collect(config: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
             "traffic_limit_gb": user["traffic_limit_gb"],
         }
         try:
-            row["status"] = fetch_status(user)
+            inst = fetch_instance(user)
+            row["status"] = inst["status"]
+            row["public_ip"] = inst["public_ip"]
+            row["instance_type"] = inst["instance_type"]
             if row["status"] == "Running":
                 running += 1
             else:
@@ -220,6 +276,10 @@ def collect(config: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
             row["traffic_gb"] = None
             row["traffic_error"] = redact(exc, user)
         try:
+            row["paused"] = bool((paused or {}).get(user["name"], False))
+        except Exception:
+            row["paused"] = False
+        try:
             old = previous_bill(previous, user["name"])
             cache_ttl = config["billing_cache_seconds"]
             if not user["billing"].get("enabled"):
@@ -233,6 +293,12 @@ def collect(config: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             row["billing"] = None
             row["billing_error"] = redact(exc, user)
+        th = (thresholds or {}).get(user["instance_id"]) or {}
+        b = row.get("billing") or {}
+        row["bill_threshold"] = th.get("threshold", 0.5)
+        row["bill_currency_symbol"] = th.get("symbol") or (
+            "¥" if b.get("currency") == "CNY" else "$")
+        row["bill_projected"] = projected_bill(b.get("amount"))
         accounts.append(row)
     return {
         "version": STATE_VERSION,
@@ -299,8 +365,61 @@ def alert_level(pct: float | None) -> int:
     return level
 
 
+def fmt_money(value: Any, symbol: str) -> str:
+    if value is None:
+        return "—"
+    try:
+        return "%s%.2f" % (symbol or "$", float(value))
+    except (TypeError, ValueError):
+        return "—"
+
+
+def format_summary(current: dict[str, Any], elapsed: float,
+                   events: list[tuple[str, str]]) -> str:
+    s = current.get("summary") or {}
+    accounts = current.get("accounts") or []
+    warnings = sum(1 for kind, _ in events if kind == "traffic")
+    errors = sum(1 for a in accounts
+                 if a.get("status_error") or a.get("traffic_error") or a.get("billing_error"))
+    lines = [
+        "📊 [阿里云保活 - %s]" % dt.datetime.now().strftime("%m-%d %H:%M"),
+        "📦 汇总: %s 实例 · 0 动作 · %s 警告 · %s 错误" %
+        (s.get("accounts", len(accounts)), warnings, errors),
+        "",
+    ]
+    for a in accounts:
+        name = str(a.get("name") or "?")
+        spec = str(a.get("spec") or "")
+        lines.append("👤 " + name + ((" (" + spec + ")") if spec else ""))
+        if a.get("paused"):
+            lines.append("   📝 结果: 监控已暂停")
+            lines.append("")
+            continue
+        status = str(a.get("status") or "Unknown")
+        icon = "🟢 Running" if status == "Running" else "⚫ " + status
+        lines.append("   🖥️ 状态: " + icon)
+        lines.append("   📶 地址: " + (str(a.get("public_ip") or "—")))
+        gb = a.get("traffic_gb")
+        pct = a.get("traffic_percent")
+        lines.append("   📉 流量: " + ("—" if gb is None else "%.2f GB%s" %
+                     (float(gb), "" if pct is None else " (%.1f%%)" % float(pct))))
+        bill = a.get("billing") or {}
+        sym = str(a.get("bill_currency_symbol") or "$")
+        lines.append("   🧾 账单: " + fmt_money(bill.get("amount"), sym))
+        lines.append("   📈 预估: " + fmt_money(a.get("bill_projected"), sym))
+        threshold = a.get("bill_threshold", 0.5)
+        lines.append("   🚧 门槛: " + fmt_money(threshold, sym))
+        projected = a.get("bill_projected")
+        evaluate = "✅" if projected is None or float(projected) <= float(threshold) else "💸"
+        lines.append("   📝 评价: " + evaluate)
+        lines.append("   💳 余额: —")
+        lines.append("")
+    lines.append("⏱️ 耗时: %.1f 秒" % elapsed)
+    return "\n".join(lines)
+
+
 def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
-                current: dict[str, Any], alert_path: str) -> None:
+                current: dict[str, Any], alert_path: str, elapsed: float = 0.0) -> None:
     """Send only transitions/threshold crossings; first run seeds silently."""
     if not (config.get("telegram") or {}).get("enabled"):
         return
@@ -313,6 +432,7 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
     if alerts.get("month") != month:
         old_level = {}
     new_status, new_level, new_error = {}, {}, {}
+    events: list[tuple[str, str]] = []
     for a in current.get("accounts") or []:
         name = a.get("name")
         if not name:
@@ -327,17 +447,13 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
         if not initialized:
             continue
         if old_status.get(name) not in (None, status):
-            send_telegram(config, "CDT %s 状态：%s → %s" %
-                          (name, old_status[name], status))
+            events.append(("status", name))
         if lvl > int(old_level.get(name) or 0):
-            send_telegram(config, "CDT %s 流量：%s%%（%s/%sGB）" %
-                          (name, pct, a.get("traffic_gb"), a.get("traffic_limit_gb") or "?"))
+            events.append(("traffic", name))
         if old_error.get(name) is not None and bool(old_error.get(name)) != has_error:
-            if has_error:
-                send_telegram(config, "CDT %s collector 报错：%s" %
-                              (name, a.get("status_error") or a.get("traffic_error") or a.get("billing_error")))
-            else:
-                send_telegram(config, "CDT %s collector 已恢复" % name)
+            events.append(("error", name))
+    if initialized and events:
+        send_telegram(config, format_summary(current, elapsed, events))
     write_alert_state(alert_path, {
         "initialized": True,
         "month": month,
@@ -370,10 +486,13 @@ def write_state(path: str, state: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def run_once(config: dict[str, Any], state_path: str, alert_path: str) -> dict[str, Any]:
+def run_once(config: dict[str, Any], state_path: str, alert_path: str,
+             control_path: str = DEFAULT_CONTROL,
+             report_path: str = DEFAULT_REPORT) -> dict[str, Any]:
+    started = time.time()
     previous = load_state(state_path)
-    state = collect(config, previous)
-    maybe_alert(config, previous, state, alert_path)
+    state = collect(config, previous, load_paused(control_path), load_thresholds(report_path))
+    maybe_alert(config, previous, state, alert_path, time.time() - started)
     write_state(state_path, state)
     s = state["summary"]
     LOG.info("collected %s accounts: running=%s stopped=%s errors=%s traffic=%.3fGB",
@@ -392,6 +511,8 @@ def main(argv=None) -> int:
     ap.add_argument("--config", default="/data/config.json")
     ap.add_argument("--state", default="/data/fleet-state.json")
     ap.add_argument("--alert-state", default="/data/fleet-alert-state.json")
+    ap.add_argument("--control", default=DEFAULT_CONTROL)
+    ap.add_argument("--report-config", default=DEFAULT_REPORT)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--test-telegram", action="store_true")
     ap.add_argument("--interval", type=int, default=0)
@@ -410,12 +531,15 @@ def main(argv=None) -> int:
     if args.billing_cache_seconds:
         config["billing_cache_seconds"] = max(300, args.billing_cache_seconds)
     if args.test_telegram:
-        ok = send_telegram(config, "fleet-controller: Telegram alert channel test")
+        state = load_state(args.state)
+        if not state:
+            state = collect(config, {}, load_paused(args.control), load_thresholds(args.report_config))
+        ok = send_telegram(config, format_summary(state, 0.0, []))
         print("telegram test:", "ok" if ok else "failed")
         return 0 if ok else 1
     if args.once:
         try:
-            run_once(config, args.state, args.alert_state)
+            run_once(config, args.state, args.alert_state, args.control, args.report_config)
             return 0
         except Exception as exc:
             LOG.error("collector failed: %s", exc)
@@ -426,7 +550,7 @@ def main(argv=None) -> int:
              len(config["users"]), config["interval_seconds"])
     while not STOP:
         try:
-            run_once(config, args.state, args.alert_state)
+            run_once(config, args.state, args.alert_state, args.control, args.report_config)
         except Exception as exc:
             LOG.error("collector cycle failed: %s", exc)
         for _ in range(config["interval_seconds"]):
