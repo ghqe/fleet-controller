@@ -8,7 +8,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout does not support SHA-256 Git repositories yet.
+      # A plain clone inherits the remote's object format.
+      - name: Checkout (SHA-256 compatible)
+        run: |
+          set -euo pipefail
+          ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          git clone --depth 1 --branch "$ref" \
+            "https://github.com/${GITHUB_REPOSITORY}.git" .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
