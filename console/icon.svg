@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<style>
+  .mesh{fill:none;stroke:url(#g);stroke-width:4.2;stroke-linecap:round;stroke-linejoin:round}
+  .spoke{fill:none;stroke:url(#g);stroke-width:2.2;stroke-linecap:round;opacity:.5}
+  .node{fill:#0a0f18;stroke:url(#g);stroke-width:3.2}
+  .core{fill:#22d3ee}
+  .dot{fill:#34c759}
+  @media (prefers-color-scheme: light){
+    .mesh,.spoke{stroke:url(#gl)}
+    .node{fill:#f8fafc;stroke:url(#gl)}
+    .core{fill:#2563eb}
+    .dot{fill:#16a34a}
+  }
+</style>
+<defs>
+  <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#5b8cff"/><stop offset="1" stop-color="#22d3ee"/>
+  </linearGradient>
+  <linearGradient id="gl" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#1d4ed8"/><stop offset="1" stop-color="#0891b2"/>
+  </linearGradient>
+</defs>
+<path class="mesh" d="M32 13 L14 49 L50 49 Z"/>
+<path class="spoke" d="M32 13 L32 37 M14 49 L32 37 M50 49 L32 37"/>
+<circle class="node" cx="32" cy="13" r="5"/>
+<circle class="node" cx="14" cy="49" r="5"/>
+<circle class="node" cx="50" cy="49" r="5"/>
+<circle class="core" cx="32" cy="37" r="3.4"/>
+<circle class="dot" cx="52" cy="13" r="2.8"/>
+</svg>

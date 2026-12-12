@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="zh-CN" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1117" id="theme-color">
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem('im-theme');
+    if (t !== 'light' && t !== 'dark') {
+      t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-bs-theme', t);
+  } catch (e) {}
+})();
+</script>
+<title>CDT 管理 · Infra Mesh</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg?v=20261212c">
+<link rel="mask-icon" href="icon.svg?v=20261212c" color="#5b8cff">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png?v=20261212c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="assets/tabler/tabler.min.css?v=1.8.2">
+<style>
+  :root {
+    --tblr-font-sans-serif: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+      "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", sans-serif;
+  }
+  .mono { font-family: var(--tblr-font-monospace); font-size: .8rem; }
+  .smallish { font-size: .78rem; }
+  .stat-value { font-size: 1.55rem; line-height: 1.15; font-weight: 650; letter-spacing: -.02em; }
+  .status-dot { margin-right: .35rem; }
+  .badge { margin-inline-start: 0 !important; vertical-align: middle; }
+  .trend-svg { width: 100%; height: 44px; display: block; overflow: visible; }
+  #msg { white-space: pre-wrap; word-break: break-all; }
+  .table td, .table th { white-space: nowrap; }
+  .icon-btn {
+    width: 2.1rem; height: 2.1rem; padding: 0 !important;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 auto;
+  }
+  .icon-btn .icon {
+    display: block; margin: 0 !important; vertical-align: middle;
+    width: 1.15rem; height: 1.15rem; min-width: 0;
+  }
+  @media (max-width: 991.98px) {
+    .card-header .icon-btn {
+      width: 1.9rem; height: 1.9rem;
+      border: 0 !important; background: transparent !important; box-shadow: none;
+    }
+    .card-header .icon-btn .icon { width: 1.1rem; height: 1.1rem; }
+    .card-header .btn-primary { background: transparent !important; color: var(--apple-accent) !important; }
+    .navbar-vertical .navbar-brand { font-size: 1.05rem; }
+    .navbar-vertical .navbar-brand .icon-lg { width: 1.2rem; height: 1.2rem; }
+  }
+  @media (max-width: 767.98px) {
+    .table td, .table th { white-space: normal; }
+    .stat-value { font-size: 1.35rem; }
+    .cdt-table thead { display: none; }
+    .cdt-table, .cdt-table tbody, .cdt-table tr, .cdt-table td { display: block; width: 100%; }
+    .cdt-table tr {
+      width: auto; margin: .65rem .7rem; padding: .45rem .7rem;
+      border: 1px solid var(--apple-border, #30363d);
+      border-radius: .65rem; background: var(--apple-surface, #0f141a);
+    }
+    .cdt-table td {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 1rem; border: 0; padding: .32rem 0; white-space: normal !important;
+      text-align: right;
+    }
+    .cdt-table td::before {
+      content: attr(data-label); color: var(--apple-secondary, #9aa0a6);
+      flex: 0 0 72px; text-align: left; font-size: .72rem; text-transform: uppercase;
+    }
+    .cdt-table td:first-child {
+      display: block; border-bottom: 1px solid var(--apple-border, #21262d);
+      padding: .1rem 0 .45rem; margin-bottom: .2rem; font-size: 1rem;
+    }
+    .cdt-table td:first-child::before { content: none; }
+    .table-responsive { overflow-x: hidden; }
+  }
+</style>
+<link rel="stylesheet" href="assets/tabler/tabler-apple.css?v=20261213a">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 4h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1"/>
+    <path d="M5 16h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1"/>
+    <path d="M15 12h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1"/>
+    <path d="M15 4h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1"/>
+  </symbol>
+  <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 7a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-2"/>
+    <path d="M3 15a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3l0 -2"/>
+    <path d="M7 8l0 .01"/><path d="M7 16l0 .01"/><path d="M11 8h6"/><path d="M11 16h6"/>
+  </symbol>
+  <symbol id="i-route" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 19a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/>
+    <path d="M19 7a2 2 0 1 0 0 -4a2 2 0 0 0 0 4"/>
+    <path d="M11 19h5.5a3.5 3.5 0 0 0 0 -7h-8a3.5 3.5 0 0 1 0 -7h4.5"/>
+  </symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 12h4.5l1.5 -6l4 12l2 -9l1.5 3h4.5"/>
+  </symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/>
+    <path d="M16 3l0 4"/><path d="M8 3l0 4"/><path d="M4 11l16 0"/><path d="M8 15h2v2h-2l0 -2"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>
+    <path d="M9 12l2 2l4 -4"/>
+  </symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>
+  </symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/>
+    <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>
+  </symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/>
+    <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>
+  </symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 3l18 18"/>
+    <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/>
+    <path d="M9.4 5.2a9.7 9.7 0 0 1 2.6 -.2c3.6 0 6.6 2 9 6a13.2 13.2 0 0 1 -2.1 2.8"/>
+    <path d="M6.3 6.3a13.4 13.4 0 0 0 -3.3 5.7c2.4 4 5.4 6 9 6a9.7 9.7 0 0 0 4.1 -.9"/>
+  </symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/>
+    <path d="M3 12h1m8 -9v1m8 8h1m-9 8v1m-6.4 -15.4l.7 .7m12.1 -.7l-.7 .7m0 11.4l.7 .7m-12.1 -.7l-.7 .7"/>
+  </symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008"/>
+  </symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="9"/>
+    <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-certificate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="9" r="5"/><path d="M9 14l-1 6l4 -2l4 2l-1 -6"/>
+  </symbol>
+</svg>
+
+<div class="page">
+  <aside class="navbar navbar-vertical navbar-expand-lg" id="sidebar">
+    <div class="container-fluid">
+      <h1 class="navbar-brand navbar-brand-autodark">
+        <a href="./" class="d-flex align-items-center gap-2 text-decoration-none">
+          <svg class="icon icon-lg text-azure" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3 L3 20 L21 20 Z"/><path d="M12 3 L12 13"/><path d="M3 20 L12 13 L21 20"/>
+            <circle cx="12" cy="3" r="1.5" fill="currentColor"/><circle cx="3" cy="20" r="1.5" fill="currentColor"/><circle cx="21" cy="20" r="1.5" fill="currentColor"/>
+          </svg>
+          <span>Infra Mesh</span>
+        </a>
+      </h1>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu"
+              aria-controls="sidebar-menu" aria-expanded="false" aria-label="切换导航">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="sidebar-menu">
+        <ul class="navbar-nav pt-lg-3">
+          <li class="nav-item"><a class="nav-link" href="./#overview"><svg class="icon me-2"><use href="#i-grid"/></svg>概览</a></li>
+          <li class="nav-item"><a class="nav-link" href="./#machines"><svg class="icon me-2"><use href="#i-server"/></svg>机队</a></li>
+          <li class="nav-item"><a class="nav-link" href="./#legs"><svg class="icon me-2"><use href="#i-route"/></svg>节点</a></li>
+          <li class="nav-item"><a class="nav-link" href="./#rulescard"><svg class="icon me-2"><use href="#i-activity"/></svg>规则</a></li>
+          <li class="nav-item"><a class="nav-link active" aria-current="page" href="./cdt"><svg class="icon me-2"><use href="#i-calendar"/></svg>明细</a></li>
+          <li class="nav-item"><a class="nav-link" href="./#system"><svg class="icon me-2"><use href="#i-check"/></svg>系统</a></li>
+        </ul>
+        <div class="mt-auto pt-3">
+          <div class="d-lg-none mb-2">
+            <div class="d-grid gap-1">
+              <button type="button" class="btn btn-outline-secondary btn-sm" onclick="load(true)">刷新</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="ipbtn-m" onclick="toggleIPs()">显示 IP</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="themebtn-m" onclick="toggleTheme()">主题：自动</button>
+            </div>
+          </div>
+          <div class="d-grid gap-1">
+            <a class="btn btn-outline-secondary btn-sm" href="./classic">
+              <svg class="icon me-1"><use href="#i-arrow-left"/></svg>旧版控制台
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="page-wrapper">
+    <div class="page-header">
+      <div class="container-xl">
+        <div class="row g-2 align-items-center">
+          <div class="col-12 col-lg">
+            <div class="page-pretitle">Infra Mesh · CDT</div>
+            <h2 class="page-title">CDT 明细</h2>
+            <div class="text-secondary small">班次历史 · 流量趋势 · 证书 · 单机明细 · 刷新 <span id="sub">载入中…</span></div>
+          </div>
+          <div class="col-12 col-lg-auto ms-lg-auto d-none d-lg-block d-print-none">
+            <div class="btn-list align-items-center justify-content-end">
+              <button type="button" class="btn btn-outline-secondary icon-btn" id="refresh" onclick="load(true)" title="刷新" aria-label="刷新">
+                <svg class="icon"><use href="#i-refresh"/></svg>
+              </button>
+              <button type="button" class="btn btn-outline-secondary icon-btn" id="ipbtn" onclick="toggleIPs()" title="显示 IP" aria-label="显示 IP" aria-pressed="false">
+                <svg class="icon" id="ipicon-off"><use href="#i-eye-off"/></svg>
+                <svg class="icon d-none" id="ipicon-on"><use href="#i-eye"/></svg>
+              </button>
+              <button type="button" class="btn btn-outline-secondary icon-btn" id="themebtn" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
+                <svg class="icon d-none" id="themeicon-auto"><use href="#i-auto"/></svg>
+                <svg class="icon d-none" id="themeicon-sun"><use href="#i-sun"/></svg>
+                <svg class="icon d-none" id="themeicon-moon"><use href="#i-moon"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="page-body">
+      <div class="container-xl">
+        <div class="alert alert-secondary d-none m-0 mb-3" id="msg" role="alert"></div>
+
+        <div class="row row-deck row-cards">
+          <div class="col-6 col-md-3">
+            <div class="card h-100">
+              <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                  <div class="subheader">当前班次</div>
+                  <span class="text-secondary"><svg class="icon"><use href="#i-calendar"/></svg></span>
+                </div>
+                <div class="stat-value mt-2" id="shift-group">—</div>
+                <div class="text-secondary small mt-1" id="shift-members">—</div>
+                <div class="text-secondary small mt-1" id="shift-at"></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="card h-100">
+              <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                  <div class="subheader">止损阈值</div>
+                  <span class="text-secondary"><svg class="icon"><use href="#i-certificate"/></svg></span>
+                </div>
+                <div class="stat-value mt-2"><span id="auto-stop">188</span><span class="text-secondary fs-3"> GB</span></div>
+                <div class="text-secondary small mt-1">与 fleet-controller / 本机 vnstat 一致</div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="card h-100">
+              <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                  <div class="subheader">在线</div>
+                  <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
+                </div>
+                <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary fs-3"> / <span id="online-total">5</span></span></div>
+                <div class="text-secondary small mt-1">按 fleet-control paused</div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="card h-100">
+              <div class="card-body">
+                <div class="d-flex align-items-center justify-content-between">
+                  <div class="subheader">本月账单</div>
+                  <span class="text-secondary"><svg class="icon"><use href="#i-activity"/></svg></span>
+                </div>
+                <div class="stat-value mt-2" id="bill-total">—</div>
+                <div class="text-secondary small mt-1" id="bill-threshold">collector 优先</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row row-cards mt-3">
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">班次历史 <span class="text-secondary small fw-normal">· 只列实际换组</span></h3>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-vcenter card-table">
+                  <thead><tr><th>时间</th><th>班次</th><th>成员</th></tr></thead>
+                  <tbody id="shiftrows"><tr><td colspan="3" class="text-secondary py-4">载入中…</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row row-cards mt-3">
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">流量趋势 <span class="text-secondary small fw-normal">· 最近 24 小时 / 7 天</span></h3>
+                <div class="card-actions text-secondary small">cbwp 口径 max(rx,tx)</div>
+              </div>
+              <div class="card-body">
+                <div class="row g-3" id="trends"><div class="text-secondary small">载入中…</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row row-cards mt-3">
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">DERP 证书 <span class="text-secondary small fw-normal" id="cert-msg"></span></h3>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-sm btn-icon btn-primary icon-btn" id="sync" onclick="syncCerts()" title="证书追平" aria-label="证书追平">
+                    <svg class="icon"><use href="#i-certificate"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-vcenter card-table">
+                  <thead><tr><th>主机</th><th>域名</th><th>签发</th><th>到期</th><th>剩余</th></tr></thead>
+                  <tbody id="certrows"><tr><td colspan="5" class="text-secondary py-4">载入中…</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row row-cards mt-3">
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header"><h3 class="card-title">单机详情</h3></div>
+              <div class="table-responsive">
+                <table class="table table-vcenter card-table table-hover cdt-table">
+                  <thead><tr><th>主机</th><th>状态</th><th>站点 / EIP</th><th>本月</th><th>今日</th><th>5min</th><th>1h</th><th>账单</th><th>证书</th></tr></thead>
+                  <tbody id="detailrows"><tr><td colspan="9" class="text-secondary py-4">载入中…</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-secondary small mt-3">
+          Start/Stop、班次编辑和 nft/SG 修改不在本页；总览/机队在主控制台。
+          数据优先 fleet-controller，guard 旧日志仅作兜底。
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer footer-transparent d-print-none">
+      <div class="container-xl">
+        <div class="row text-center align-items-center">
+          <div class="col-12 text-secondary">Infra Mesh · Tabler + Apple · <a href="./cdt">CDT 明细</a></div>
+        </div>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<script src="assets/tabler/tabler.min.js?v=1.8.2"></script>
+<script>
+const BASE = (() => {
+  let p = location.pathname.replace(/\/+$/, '');
+  if (p.endsWith('/cdt')) p = p.slice(0, -4);
+  return p;
+})();
+let CSRF = '';
+let SHOW_IP = false;
+const REVEALED_IPS = new Set();
+
+function themeMode() {
+  try {
+    const t = localStorage.getItem('im-theme');
+    return (t === 'light' || t === 'dark') ? t : 'auto';
+  } catch (_) { return 'auto'; }
+}
+function systemTheme() {
+  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}
+function effectiveTheme() {
+  const mode = themeMode();
+  return mode === 'auto' ? systemTheme() : mode;
+}
+function paintThemeButton() {
+  const mode = themeMode();
+  const theme = effectiveTheme();
+  const auto = document.getElementById('themeicon-auto');
+  const sun = document.getElementById('themeicon-sun');
+  const moon = document.getElementById('themeicon-moon');
+  if (auto) auto.classList.toggle('d-none', mode !== 'auto');
+  if (sun) sun.classList.toggle('d-none', mode !== 'light');
+  if (moon) moon.classList.toggle('d-none', mode !== 'dark');
+  const btn = document.getElementById('themebtn');
+  if (btn) {
+    const label = mode === 'auto'
+      ? '跟随系统（当前' + (theme === 'dark' ? '深色' : '浅色') + '）· 点击切换'
+      : (mode === 'light' ? '浅色模式' : '深色模式') + ' · 点击切换';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  const meta = document.getElementById('theme-color');
+  if (meta) meta.content = theme === 'light' ? '#f5f5f7' : '#0d1117';
+  const mt = document.getElementById('themebtn-m');
+  if (mt) mt.textContent = mode === 'auto' ? '主题：自动' : (mode === 'light' ? '主题：浅色' : '主题：深色');
+}
+function applyTheme() {
+  document.documentElement.setAttribute('data-bs-theme', effectiveTheme());
+  paintThemeButton();
+}
+function toggleTheme() {
+  const mode = themeMode();
+  const next = mode === 'auto' ? 'light' : mode === 'light' ? 'dark' : 'auto';
+  try { localStorage.setItem('im-theme', next); } catch (_) {}
+  applyTheme();
+}
+applyTheme();
+if (window.matchMedia) {
+  const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSchemeChange = () => { if (themeMode() === 'auto') applyTheme(); };
+  if (themeQuery.addEventListener) themeQuery.addEventListener('change', onSchemeChange);
+  else if (themeQuery.addListener) themeQuery.addListener(onSchemeChange);
+}
+
+function maskAddr(addr) {
+  if (addr == null || addr === '') return '—';
+  let s = String(addr);
+  s = s.replace(/\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b/g, '$1.$2.***.***');
+  s = s.replace(/\b([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}):[0-9a-fA-F:]+/g, '$1:***');
+  return s;
+}
+function ipHTML(addr) {
+  if (addr == null || addr === '') return '—';
+  const full = String(addr);
+  const masked = maskAddr(full);
+  if (masked === full) return esc(full);
+  if (SHOW_IP) return esc(full);
+  const shown = REVEALED_IPS.has(full);
+  return '<button type="button" class="ip-reveal" data-full="' + esc(full) +
+    '" data-mask="' + esc(masked) + '" title="' +
+    (shown ? '点击隐藏 IP' : '点击显示完整 IP') + '" onclick="toggleIP(this)">' +
+    esc(shown ? full : masked) + '</button>';
+}
+function toggleIP(el) {
+  const full = el.dataset.full || '';
+  if (REVEALED_IPS.has(full)) {
+    REVEALED_IPS.delete(full);
+    el.textContent = el.dataset.mask || '';
+    el.title = '点击显示完整 IP';
+  } else {
+    REVEALED_IPS.add(full);
+    el.textContent = full;
+    el.title = '点击隐藏 IP';
+  }
+}
+function paintIPButton() {
+  const b = document.getElementById('ipbtn');
+  if (b) {
+    const label = SHOW_IP ? '隐藏 IP' : '显示 IP';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', SHOW_IP ? 'true' : 'false');
+  }
+  const off = document.getElementById('ipicon-off'), on = document.getElementById('ipicon-on');
+  if (off) off.classList.toggle('d-none', SHOW_IP);
+  if (on) on.classList.toggle('d-none', !SHOW_IP);
+  const mb = document.getElementById('ipbtn-m');
+  if (mb) mb.textContent = SHOW_IP ? '隐藏 IP' : '显示 IP';
+}
+function toggleIPs() {
+  SHOW_IP = !SHOW_IP;
+  if (!SHOW_IP) REVEALED_IPS.clear();
+  paintIPButton();
+  if (window.__lastDetail) render(window.__lastDetail);
+}
+paintIPButton();
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path, opt = {}) {
+  const r = await fetch(BASE + path, {credentials: 'same-origin', ...opt});
+  if (r.status === 401) { location.href = BASE + '/'; throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+function fmtGB(v) {
+  if (v == null || isNaN(v)) return '—';
+  v = Number(v);
+  return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + 'G';
+}
+function fmtRate(v) {
+  if (v == null || isNaN(v)) return '—';
+  v = Number(v);
+  return v >= 1 ? v.toFixed(2) + ' Mbps' : Math.round(v * 1000) + ' kbps';
+}
+function certDate(s) { const d = new Date(s); return isNaN(d) ? (s || '—') : d.toISOString().slice(0, 10); }
+function stateBadge(m) {
+  if (m.paused) return '<span class="badge bg-yellow-lt">paused</span>';
+  if (String(m.state || '').includes('运行')) return '<span class="text-green"><span class="status-dot bg-green"></span>运行中</span>';
+  if (String(m.state || '').includes('停机')) return '<span class="text-secondary"><span class="status-dot bg-secondary"></span>停机</span>';
+  return '<span class="text-secondary">' + esc(m.state || '—') + '</span>';
+}
+function sparkline(points) {
+  const vals = (points || []).map(p => Number(p.gb || 0));
+  if (!vals.length) return '<div class="text-secondary small py-3">无实时数据</div>';
+  const w = 220, h = 44, gap = 2, n = vals.length;
+  const max = Math.max(...vals, 0.001);
+  const bw = Math.max(1, (w - gap * (n - 1)) / n);
+  const bars = vals.map((v, i) => {
+    const bh = Math.max(1, v / max * h);
+    return '<rect x="' + (i * (bw + gap)).toFixed(1) + '" y="' + (h - bh).toFixed(1) +
+      '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) +
+      '" fill="#5b8cff" rx="1"><title>' + esc((points[i] || {}).at || (points[i] || {}).date || '') +
+      ': ' + fmtGB(v) + '</title></rect>';
+  }).join('');
+  const first = (points[0] || {}).at || (points[0] || {}).date || '';
+  const last = (points[points.length - 1] || {}).at || (points[points.length - 1] || {}).date || '';
+  return '<svg viewBox="0 0 220 44" class="trend-svg" preserveAspectRatio="none">' + bars + '</svg>' +
+    '<div class="d-flex justify-content-between text-secondary small"><span>' + esc(first) + '</span><span>' + esc(last) + '</span></div>';
+}
+
+function renderShift(d) {
+  const s = d.shift || {};
+  document.getElementById('shift-group').textContent = s.group || '—';
+  document.getElementById('shift-members').textContent = (s.members || []).join(' · ') || '—';
+  document.getElementById('shift-at').textContent = s.at ? '最近记录 ' + s.at : '';
+  const rows = (d.shift_history || []).slice().reverse();
+  document.getElementById('shiftrows').innerHTML = rows.length ? rows.map(e =>
+    '<tr><td class="mono">' + esc(e.at) + '</td><td><span class="badge bg-azure-lt">' +
+    esc(e.group) + '</span></td><td class="small">' + esc((e.members || []).join(' · ')) + '</td></tr>'
+  ).join('') : '<tr><td colspan="3" class="text-secondary py-4">暂无换班记录</td></tr>';
+}
+
+function renderTrends(d) {
+  const rows = d.machines || [];
+  document.getElementById('trends').innerHTML = rows.map(m => {
+    const v = m.vnstat || {};
+    const hours = v.hours || [], days = v.days || [];
+    const cls = v.hours ? '' : 'opacity-75';
+    return '<div class="col-12 col-md-6 col-xl-4"><div class="card h-100 ' + cls + '"><div class="card-body py-3">' +
+      '<div class="d-flex justify-content-between align-items-start gap-2"><div><div class="fw-semibold">' + esc(m.name) + '</div>' +
+      '<div class="text-secondary small">' + esc(m.site || '—') + ' · ' + ipHTML(m.public_ip) + '</div></div>' +
+      '<div class="text-end">' + stateBadge(m) + '<div class="text-secondary small">' + fmtGB(v.month_billed_gb != null ? v.month_billed_gb : m.estimate_gb) + ' 本月</div><div class="text-secondary small">账单 ' + esc(m.bill || '—') + '</div></div></div>' +
+      '<div class="text-secondary small mt-2">24h</div>' + sparkline(hours) +
+      '<div class="text-secondary small mt-2">7d</div>' + sparkline(days) +
+      '<div class="d-flex justify-content-between text-secondary small mt-2"><span>今日 ' + fmtGB(v.day_billed_gb) +
+      '</span><span>5m ' + fmtRate(v.rate_5m_mbps) + ' · 1h ' + fmtRate(v.rate_1h_mbps) + '</span></div>' +
+      (m.vnstat_error ? '<div class="text-yellow small mt-1">' + esc(m.vnstat_error) + '</div>' : '') +
+      '</div></div></div>';
+  }).join('') || '<div class="text-secondary small">没有 CDT 数据</div>';
+}
+
+function renderCerts(d) {
+  const rows = d.certificates || [];
+  document.getElementById('certrows').innerHTML = rows.length ? rows.map(c => {
+    const left = c.days_left == null ? '—' : c.days_left + ' 天';
+    const cls = c.days_left != null && c.days_left < 21 ? 'text-red' : 'text-secondary';
+    return '<tr><td>' + esc(c.name) + '</td><td class="mono">' + esc(c.domain) + '</td>' +
+      '<td class="small">' + esc(c.issued_at || '—') + '</td><td class="small">' + esc(c.expiry || '—') + '</td>' +
+      '<td class="' + cls + '">' + esc(left) + '</td></tr>';
+  }).join('') : '<tr><td colspan="5" class="text-secondary py-4">没有证书数据</td></tr>';
+  const nearest = rows.filter(c => c.days_left != null).sort((a,b) => a.days_left - b.days_left)[0];
+  document.getElementById('cert-msg').textContent = nearest ? '最近到期：' + nearest.name + ' / ' + nearest.days_left + ' 天' : '';
+}
+
+function renderDetails(d) {
+  const certs = {};
+  (d.certificates || []).forEach(c => certs[c.name] = c);
+  const rows = d.machines || [];
+  document.getElementById('detailrows').innerHTML = rows.map(m => {
+    const v = m.vnstat || {};
+    const cert = certs[m.name] || {};
+    const month = fmtGB(v.month_billed_gb != null ? v.month_billed_gb : m.estimate_gb);
+    const today = fmtGB(v.day_billed_gb);
+    const certCell = m.cert ? certDate(m.cert.expiry) : '—';
+    const billSrc = m.bill_source === 'fleet' ? 'collector' : m.bill_source === 'cache' ? '缓存' : (m.bill_source === 'guard' ? '旧日志' : '');
+    return '<tr><td data-label="主机" class="fw-semibold">' + esc(m.name) + '</td>' +
+      '<td data-label="状态">' + stateBadge(m) + '</td>' +
+      '<td data-label="站点 / EIP"><span class="badge bg-secondary-lt">' + esc(m.site || '—') + '</span><div class="mono small">' + ipHTML(m.public_ip) + '</div></td>' +
+      '<td data-label="本月" class="mono">' + month + '<div class="text-secondary small">/ ' + fmtGB(m.limit_gb) + '</div></td>' +
+      '<td data-label="今日" class="mono">' + today + '</td>' +
+      '<td data-label="5min" class="mono">' + fmtRate(v.rate_5m_mbps) + '</td>' +
+      '<td data-label="1h" class="mono">' + fmtRate(v.rate_1h_mbps) + '</td>' +
+      '<td data-label="账单" class="mono" title="' + esc((billSrc || '来源未知') + ' ' + (m.bill_at || '')) + '">' + esc(m.bill || '—') + (billSrc ? '<div class="text-secondary small">' + billSrc + '</div>' : '') + '</td>' +
+      '<td data-label="证书" class="small">' + certCell + (cert.days_left != null ? '<div class="text-secondary small">' + cert.days_left + ' 天</div>' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="9" class="text-secondary py-4">没有 CDT 数据</td></tr>';
+}
+
+function render(d) {
+  window.__lastDetail = d;
+  paintIPButton();
+  const rows = d.machines || [];
+  document.getElementById('auto-stop').textContent = d.auto_stop_gb || 188;
+  document.getElementById('online-count').textContent = rows.filter(m => !m.paused).length;
+  document.getElementById('online-total').textContent = rows.length || 5;
+  const totals = {};
+  rows.forEach(m => {
+    const mm = String(m.bill || '').match(/^([^0-9.-]+)([0-9.]+)/);
+    if (mm) totals[mm[1]] = (totals[mm[1]] || 0) + parseFloat(mm[2]);
+  });
+  const totalText = Object.entries(totals).map(([sym, v]) => sym + v.toFixed(2)).join(' · ');
+  document.getElementById('bill-total').textContent = totalText || '—';
+  document.getElementById('bill-threshold').textContent = d.bill_threshold
+    ? '抹零门槛 ' + (d.bill_currency || '$') + Number(d.bill_threshold).toFixed(2)
+    : 'collector 优先，旧日志兜底';
+  document.getElementById('sub').textContent = '数据 ' + (d.at || '—') + ' · ' + (d.month || '') +
+    (d.loading ? ' · 正在补 vnstat…' : '');
+  renderShift(d);
+  renderTrends(d);
+  renderCerts(d);
+  renderDetails(d);
+  if (d.loading) setTimeout(() => load(), 1500);
+}
+
+async function load(force) {
+  const msg = document.getElementById('msg');
+  try {
+    const s = await api('/api/status'); CSRF = s.csrf || '';
+    const d = await api('/api/cdt/detail' + (force ? '?force=1' : ''));
+    render(d);
+    msg.className = 'alert alert-secondary d-none m-0 mb-3';
+  } catch (e) {
+    msg.className = 'alert alert-danger m-0 mb-3';
+    msg.textContent = '加载失败：' + e.message;
+  }
+}
+
+async function syncCerts() {
+  const msg = document.getElementById('msg'); const btn = document.getElementById('sync');
+  msg.className = 'alert alert-secondary m-0 mb-3'; msg.textContent = '证书追平中…';
+  btn.disabled = true;
+  try {
+    const r = await api('/api/cdt/sync', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF},
+      body: '{}'
+    });
+    msg.className = (r.ok ? 'alert alert-success' : 'alert alert-danger') + ' m-0 mb-3';
+    msg.textContent = r.out || (r.ok ? '完成' : '失败');
+    await load(true);
+  } catch (e) {
+    msg.className = 'alert alert-danger m-0 mb-3'; msg.textContent = '失败：' + e.message;
+  } finally { btn.disabled = false; }
+}
+
+document.addEventListener('DOMContentLoaded', () => load());
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

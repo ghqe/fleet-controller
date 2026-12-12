@@ -1,0 +1,1198 @@
+<!doctype html>
+<html lang="zh-CN" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1117" id="theme-color">
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem('im-theme');
+    if (t !== 'light' && t !== 'dark') {
+      t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-bs-theme', t);
+  } catch (e) {}
+})();
+</script>
+<title>Infra Mesh Console</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg?v=20261212c">
+<link rel="mask-icon" href="icon.svg?v=20261212c" color="#5b8cff">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png?v=20261212c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="assets/tabler/tabler.min.css?v=1.8.2">
+<style>
+  :root {
+    --tblr-font-sans-serif: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+      "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", sans-serif;
+  }
+  .mono { font-family: var(--tblr-font-monospace); font-size: .8rem; }
+  .ip-reveal {
+    border: 0; padding: 0; background: transparent; color: inherit;
+    font: inherit; cursor: pointer; text-decoration: underline dotted;
+    text-underline-offset: .18em; text-decoration-thickness: 1px;
+  }
+  .ip-reveal:hover, .ip-reveal:focus-visible { color: var(--apple-accent, #0a84ff); }
+  .smallish { font-size: .78rem; }
+  .stat-value { font-size: 1.55rem; line-height: 1.15; font-weight: 650; letter-spacing: -.02em; }
+  .machine-sub { font-size: .72rem; }
+  .status-dot { margin-right: .35rem; }
+  .badge { margin-inline-start: 0 !important; vertical-align: middle; }
+  #hl { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; white-space: nowrap; }
+  #health-state { display: flex; align-items: center; min-height: 2.2rem; }
+  #header-health { display: inline-flex; align-items: center; vertical-align: middle; }
+  #header-health .badge { font-size: .68rem; padding: .25em .55em; }
+  #health-state .badge { font-size: .8rem; padding: .3em .65em; }
+  #fleet-status { line-height: 1.4; overflow-wrap: anywhere; }
+  .cdt-table td[data-label="流量"] > div { align-items: center; min-height: 1.5rem; }
+  .cdt-table td[data-label="流量"] .progress { align-self: center; margin: 0; flex: 1 1 0; width: auto; }
+  .cdt-table td[data-label="流量"] > div > .mono,
+  .cdt-table td[data-label="流量"] > div > .smallish { flex: 0 0 auto; }
+  .cdt-table td[data-label="流量"] .mono,
+  .cdt-table td[data-label="流量"] .smallish { line-height: 1.2; }
+  @media (min-width: 768px) {
+    /* Fixed columns so every traffic track has the same start/end;
+       only the green fill length varies with usage. */
+    .cdt-table td[data-label="流量"] > div {
+      display: grid !important;
+      grid-template-columns: 8.6rem minmax(80px, 1fr) 3.6rem;
+      align-items: center;
+      gap: .5rem;
+    }
+    .cdt-table td[data-label="流量"] .progress { width: 100%; }
+    .cdt-table td[data-label="流量"] > div > .smallish { text-align: right; }
+  }
+  .im-dialog {
+    border: 0; padding: 0; background: transparent;
+    width: min(760px, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    overflow: auto; border-radius: 20px;
+  }
+  .im-dialog::backdrop {
+    background: rgba(0, 0, 0, .42);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+  .im-dialog > .card { margin: 0; }
+  .table td, .table th { white-space: nowrap; }
+  .progress { min-width: 90px; }
+  .hide { display: none !important; }
+  #outpre {
+    white-space: pre-wrap; word-break: break-all;
+    font: 11.5px/1.55 var(--tblr-font-monospace);
+    color: var(--apple-secondary, #9aa0a6);
+    max-height: 230px; overflow: auto;
+  }
+  #rules { min-height: 260px; font: 12px/1.5 var(--tblr-font-monospace); }
+  .health-table th, .health-table td { white-space: nowrap; }
+  .health-table th:nth-child(1), .health-table td:nth-child(1) { width: 108px; }
+  .health-table .health-time { white-space: nowrap; }
+  .health-table .health-checks { white-space: nowrap; word-break: keep-all; font-size: .72rem; }
+  #machines .card-header { flex-wrap: wrap; gap: .5rem; }
+  .icon-btn {
+    width: 2.1rem; height: 2.1rem; padding: 0 !important;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 auto;
+  }
+  .icon-btn-sm {
+    width: 1.7rem; height: 1.7rem; padding: 0 !important;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 auto; vertical-align: middle;
+  }
+  .icon-btn .icon,
+  .icon-btn-sm .icon {
+    display: block; margin: 0 !important; vertical-align: middle;
+    width: 1.15rem; height: 1.15rem; min-width: 0;
+  }
+  @media (max-width: 991.98px) {
+    /* 手机/平板：顶栏工具只留细图标，动作栏做成一条分段工具条 */
+    .page-header .icon-btn {
+      width: 1.9rem; height: 1.9rem;
+      border: 0 !important; background: transparent !important; box-shadow: none;
+    }
+    .page-header .icon-btn .icon { width: 1.1rem; height: 1.1rem; }
+    .action-bar {
+      gap: 0 !important; width: max-content; max-width: 100%;
+      border: 1px solid var(--apple-border); border-radius: 999px;
+      overflow: hidden; background: var(--apple-surface);
+    }
+    .action-bar .icon-btn {
+      width: 2.7rem; height: 2.2rem; border: 0 !important;
+      border-radius: 0; background: transparent !important;
+    }
+    .action-bar .icon-btn + .icon-btn { border-left: 1px solid var(--apple-border) !important; }
+    .action-bar .btn-primary {
+      background: linear-gradient(180deg, var(--apple-accent), var(--apple-accent-2)) !important;
+      color: #fff;
+    }
+    #machines .card-header .icon-btn {
+      width: 1.9rem; height: 1.9rem;
+      border: 0 !important; background: transparent !important; box-shadow: none;
+    }
+    #machines .card-header .icon-btn .icon { width: 1.1rem; height: 1.1rem; }
+    #machines .card-header .btn-primary { background: transparent !important; color: var(--apple-accent) !important; }
+    .navbar-vertical .navbar-brand { font-size: 1.05rem; }
+    .navbar-vertical .navbar-brand .icon-lg { width: 1.2rem; height: 1.2rem; }
+  }
+  #machmeta { min-width: 0; overflow-wrap: anywhere; }
+  .card-header .btn, .card-header .btn-sm { white-space: nowrap; flex-shrink: 0; }
+  @media (max-width: 767.98px) {
+    .table td, .table th { white-space: normal; }
+    .stat-value { font-size: 1.35rem; }
+    .cdt-table thead, .node-table thead { display: none; }
+    .cdt-table, .cdt-table tbody, .cdt-table tr, .cdt-table td,
+    .node-table, .node-table tbody, .node-table tr, .node-table td { display: block; width: 100%; }
+    .cdt-table tr, .node-table tr {
+      width: auto; margin: .65rem .7rem; padding: .45rem .7rem;
+      border: 1px solid var(--apple-border, #30363d);
+      border-radius: .65rem; background: var(--apple-surface, #0f141a);
+    }
+    .cdt-table td, .node-table td {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 1rem; border: 0; padding: .32rem 0; white-space: normal !important;
+      text-align: right;
+    }
+    .cdt-table td::before, .node-table td::before {
+      content: attr(data-label); color: var(--apple-secondary, #9aa0a6);
+      flex: 0 0 72px; text-align: left; font-size: .72rem; text-transform: uppercase;
+    }
+    .cdt-table td:first-child, .node-table td:first-child {
+      display: block; border-bottom: 1px solid var(--apple-border, #21262d);
+      padding: .1rem 0 .45rem; margin-bottom: .2rem; font-size: 1rem;
+    }
+    .cdt-table td:first-child::before, .node-table td:first-child::before { content: none; }
+    .cdt-table td[data-label="流量"] > div { width: 100%; }
+    .cdt-table tr:last-child, .node-table tr:last-child { margin-bottom: .8rem; }
+    .table-responsive { overflow-x: hidden; }
+    #machines .card-header { flex-wrap: wrap; gap: .5rem; }
+    .legrow .addr { max-width: none; overflow: visible; text-overflow: clip; white-space: normal !important; word-break: break-all; }
+    .cdt-table td:first-child .smallish { display: none; }
+    .cdt-table td[data-label="流量"] { gap: .5rem; }
+    .cdt-table td[data-label="流量"]::before { flex-basis: 52px; }
+    .cdt-table td[data-label="流量"] > div { flex-wrap: nowrap; gap: .35rem; justify-content: flex-end; }
+    .cdt-table td[data-label="流量"] > div > .mono { flex: 0 0 auto; text-align: right; white-space: nowrap; font-size: .7rem; }
+    .cdt-table td[data-label="流量"] > div > .progress { order: 0; flex: 0 0 33% !important; flex-grow: 0 !important; flex-shrink: 0; width: 33%; min-width: 0; }
+    .cdt-table td[data-label="流量"] > div > .text-secondary { order: 1; flex: 0 0 auto; font-size: .68rem; }
+    .cdt-table td[data-label="流量"] > div > .mono { order: 2; }
+  }
+</style>
+<link rel="stylesheet" href="assets/tabler/tabler-apple.css?v=20261213a">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 4h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1"/>
+    <path d="M5 16h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1"/>
+    <path d="M15 12h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1"/>
+    <path d="M15 4h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1"/>
+  </symbol>
+  <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 7a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-2"/>
+    <path d="M3 15a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3l0 -2"/>
+    <path d="M7 8l0 .01"/><path d="M7 16l0 .01"/><path d="M11 8h6"/><path d="M11 16h6"/>
+  </symbol>
+  <symbol id="i-route" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 19a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/>
+    <path d="M19 7a2 2 0 1 0 0 -4a2 2 0 0 0 0 4"/>
+    <path d="M11 19h5.5a3.5 3.5 0 0 0 0 -7h-8a3.5 3.5 0 0 1 0 -7h4.5"/>
+  </symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 12h4.5l1.5 -6l4 12l2 -9l1.5 3h4.5"/>
+  </symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/>
+    <path d="M16 3l0 4"/><path d="M8 3l0 4"/><path d="M4 11l16 0"/><path d="M8 15h2v2h-2l0 -2"/>
+  </symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/>
+    <path d="M3 12h1m8 -9v1m8 8h1m-9 8v1m-6.4 -15.4l.7 .7m12.1 -.7l-.7 .7m0 11.4l.7 .7m-12.1 -.7l-.7 .7"/>
+  </symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008"/>
+  </symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>
+  </symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/>
+    <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>
+  </symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 9v4"/>
+    <path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/>
+    <path d="M12 16h.01"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>
+    <path d="M9 12l2 2l4 -4"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 5v14"/><path d="M5 12h14"/>
+  </symbol>
+  <symbol id="i-certificate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="9" r="5"/><path d="M9 14l-1 6l4 -2l4 2l-1 -6"/>
+  </symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/>
+    <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>
+  </symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 3l18 18"/>
+    <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/>
+    <path d="M9.4 5.2a9.7 9.7 0 0 1 2.6 -.2c3.6 0 6.6 2 9 6a13.2 13.2 0 0 1 -2.1 2.8"/>
+    <path d="M6.3 6.3a13.4 13.4 0 0 0 -3.3 5.7c2.4 4 5.4 6 9 6a9.7 9.7 0 0 0 4.1 -.9"/>
+  </symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 8v-2a2 2 0 0 0 -2 -2h-7a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2 -2v-2"/>
+    <path d="M9 12h12l-3 -3"/>
+    <path d="M18 15l3 -3"/>
+  </symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/>
+    <path d="M13.5 6.5l4 4"/>
+  </symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>
+    <path d="M12 12l6 -6"/>
+  </symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/>
+    <path d="M7 9l5 -5l5 5"/><path d="M12 4v12"/>
+  </symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/>
+    <path d="M4 6h1"/><path d="M4 12h1"/><path d="M4 18h1"/>
+  </symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="9"/>
+    <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>
+  </symbol>
+</svg>
+
+<div class="page">
+  <aside class="navbar navbar-vertical navbar-expand-lg" id="sidebar">
+    <div class="container-fluid">
+      <h1 class="navbar-brand navbar-brand-autodark">
+        <a href="./" class="d-flex align-items-center gap-2 text-decoration-none">
+          <svg class="icon icon-lg text-azure" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3 L3 20 L21 20 Z"/><path d="M12 3 L12 13"/><path d="M3 20 L12 13 L21 20"/>
+            <circle cx="12" cy="3" r="1.5" fill="currentColor"/><circle cx="3" cy="20" r="1.5" fill="currentColor"/><circle cx="21" cy="20" r="1.5" fill="currentColor"/>
+          </svg>
+          <span>Infra Mesh</span>
+        </a>
+      </h1>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu"
+              aria-controls="sidebar-menu" aria-expanded="false" aria-label="切换导航">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="sidebar-menu">
+        <ul class="navbar-nav pt-lg-3">
+          <li class="nav-item"><a class="nav-link active" href="#overview"><svg class="icon me-2"><use href="#i-grid"/></svg>概览</a></li>
+          <li class="nav-item"><a class="nav-link" href="#machines"><svg class="icon me-2"><use href="#i-server"/></svg>机队</a></li>
+          <li class="nav-item"><a class="nav-link" href="#legs"><svg class="icon me-2"><use href="#i-route"/></svg>节点</a></li>
+          <li class="nav-item"><a class="nav-link" href="#rulescard"><svg class="icon me-2"><use href="#i-activity"/></svg>规则</a></li>
+          <li class="nav-item"><a class="nav-link" href="./cdt"><svg class="icon me-2"><use href="#i-calendar"/></svg>明细</a></li>
+          <li class="nav-item"><a class="nav-link" href="#system"><svg class="icon me-2"><use href="#i-check"/></svg>系统</a></li>
+        </ul>
+        <div class="mt-auto pt-3">
+          <div class="d-lg-none mb-2">
+            <div class="d-grid gap-1">
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="ipbtn-m" onclick="toggleIPs()">显示 IP</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="themebtn-m" onclick="toggleTheme()">主题：自动</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm hide" id="logoutbtn-m" onclick="doLogout()">退出</button>
+            </div>
+          </div>
+          <div class="d-grid gap-1 mt-3">
+            <a class="btn btn-outline-secondary btn-sm" href="./classic">
+              <svg class="icon me-1"><use href="#i-arrow-left"/></svg>旧版控制台
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="page-wrapper">
+    <div class="page-header">
+      <div class="container-xl">
+        <div class="row g-2 align-items-center">
+          <div class="col-12 col-lg">
+            <div class="page-pretitle">Infra Mesh · Control Plane</div>
+            <h2 class="page-title">控制台 <span class="ms-2" id="header-health">—</span></h2>
+            <div class="text-secondary small">机队、节点、发布与规则 · 刷新 <span id="updated-at">—</span></div>
+          </div>
+          <div class="col-12 col-lg-auto ms-lg-auto d-none d-lg-block d-print-none">
+            <div class="btn-list align-items-center justify-content-end">
+              <span class="text-secondary small" id="sub">载入中…</span>
+              <button type="button" class="btn btn-outline-secondary icon-btn" id="ipbtn" onclick="toggleIPs()" title="显示 IP" aria-label="显示 IP" aria-pressed="false">
+                <svg class="icon" id="ipicon-off"><use href="#i-eye-off"/></svg>
+                <svg class="icon d-none" id="ipicon-on"><use href="#i-eye"/></svg>
+              </button>
+              <button type="button" class="btn btn-outline-secondary icon-btn" id="themebtn" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
+                <svg class="icon d-none" id="themeicon-auto"><use href="#i-auto"/></svg>
+                <svg class="icon d-none" id="themeicon-sun"><use href="#i-sun"/></svg>
+                <svg class="icon d-none" id="themeicon-moon"><use href="#i-moon"/></svg>
+              </button>
+              <button type="button" class="btn btn-outline-secondary icon-btn hide" id="logoutbtn" onclick="doLogout()" title="退出" aria-label="退出">
+                <svg class="icon"><use href="#i-logout"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="page-body">
+      <div class="container-xl">
+        <div class="row justify-content-center hide" id="login">
+          <div class="col-12 col-md-8 col-lg-6">
+            <div class="card">
+              <div class="card-body">
+                <h3 class="card-title">登录</h3>
+                <p class="text-secondary small mt-2">用户名 <code>console</code>；密码在 1Password。入口请用 <code>https://console.141104.xyz/</code>。</p>
+                <form id="loginform" autocomplete="on" onsubmit="doLogin(event);return false">
+                  <div class="row g-2">
+                    <div class="col-12 col-md-6"><input id="lu" class="form-control" name="username" autocomplete="username" value="console" placeholder="用户名"></div>
+                    <div class="col-12 col-md-6"><input id="lp" class="form-control" name="password" type="password" autocomplete="current-password" placeholder="密码" required></div>
+                    <div class="col-12 hide" id="totprow"><input id="lt" class="form-control" name="totp" inputmode="numeric" autocomplete="one-time-code" placeholder="动态码" maxlength="6"></div>
+                  </div>
+                  <div class="d-flex align-items-center gap-2 mt-3">
+                    <button class="btn btn-primary" type="submit">登录</button>
+                    <span class="text-secondary small" id="lerr"></span>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row justify-content-center hide" id="setuppanel">
+          <div class="col-12 col-md-8 col-lg-6">
+            <div class="card">
+              <div class="card-body">
+                <h3 class="card-title">首次设置</h3>
+                <p class="text-secondary small mt-2">设置一个至少 10 位的密码，存进 1Password。建议用 <code>https://console.141104.xyz/</code> 保存。</p>
+                <form id="setupform" autocomplete="on" onsubmit="doSetup(event);return false">
+                  <div class="row g-2">
+                    <div class="col-12"><input id="su" class="form-control" name="username" autocomplete="username" value="console" placeholder="用户名"></div>
+                    <div class="col-12 col-md-6"><input id="sp" class="form-control" name="password" type="password" autocomplete="new-password" placeholder="密码（至少 10 位）" required minlength="10"></div>
+                    <div class="col-12 col-md-6"><input id="sp2" class="form-control" name="password2" type="password" autocomplete="new-password" placeholder="再输一遍" required minlength="10"></div>
+                  </div>
+                  <div class="d-flex align-items-center gap-2 mt-3">
+                    <button class="btn btn-primary" type="submit">设置并登录</button>
+                    <span class="text-secondary small" id="serr"></span>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="app" class="hide">
+          <div class="btn-list mb-3 action-bar">
+            <button type="button" class="btn btn-primary icon-btn" onclick="probe()" title="全部探一遍" aria-label="全部探一遍"><svg class="icon"><use href="#i-radar"/></svg></button>
+            <button type="button" class="btn btn-outline-secondary icon-btn" onclick="pub()" title="重新发布" aria-label="重新发布"><svg class="icon"><use href="#i-upload"/></svg></button>
+            <button type="button" class="btn btn-outline-secondary icon-btn" onclick="load(true)" title="刷新" aria-label="刷新"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            <a class="btn btn-outline-secondary icon-btn" href="./cdt" title="明细" aria-label="明细"><svg class="icon"><use href="#i-list"/></svg></a>
+          </div>
+
+          <div class="row row-deck row-cards" id="overview">
+            <div class="col-6 col-lg-3">
+              <div class="card">
+                <div class="card-body">
+                  <div class="d-flex align-items-center justify-content-between">
+                    <div class="subheader">当前班次</div>
+                    <span class="text-secondary"><svg class="icon"><use href="#i-calendar"/></svg></span>
+                  </div>
+                  <div class="stat-value mt-2" id="shift-group">—</div>
+                  <div class="text-secondary small mt-1" id="shift-members">—</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-lg-3">
+              <div class="card">
+                <div class="card-body">
+                  <div class="d-flex align-items-center justify-content-between">
+                    <div class="subheader">CDT 在线</div>
+                    <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
+                  </div>
+                  <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary fs-3"> / <span id="online-total">5</span></span></div>
+                  <div class="text-secondary small mt-1">按 fleet-control paused</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-lg-3">
+              <div class="card">
+                <div class="card-body">
+                  <div class="d-flex align-items-center justify-content-between">
+                    <div class="subheader">巡检</div>
+                    <span class="text-secondary"><svg class="icon"><use href="#i-check"/></svg></span>
+                  </div>
+                  <div class="stat-value mt-2" id="health-state">—</div>
+                  <div class="text-secondary small mt-1">只记录，不重启</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-lg-3">
+              <div class="card">
+                <div class="card-body">
+                  <div class="d-flex align-items-center justify-content-between">
+                    <div class="subheader">官方月流量</div>
+                    <span class="text-secondary"><svg class="icon"><use href="#i-activity"/></svg></span>
+                  </div>
+                  <div class="stat-value mt-2" id="stat-traffic">—</div>
+                  <div class="text-secondary small mt-1" id="stat-traffic-sub">—</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row row-cards mt-3" id="machines">
+            <div class="col-12">
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">机队 / 班次 / 流量</h3>
+                  <div class="card-actions d-flex align-items-center gap-2">
+                    <span class="text-secondary small" id="machmeta"></span>
+                    <button type="button" class="btn btn-sm btn-icon btn-outline-secondary icon-btn" onclick="openAddCdt()" title="添加 CDT" aria-label="添加 CDT"><svg class="icon"><use href="#i-plus"/></svg></button>
+                    <button type="button" class="btn btn-sm btn-icon btn-outline-secondary icon-btn" id="shift-edit-btn" onclick="openShiftEdit()" title="编辑排班" aria-label="编辑排班"><svg class="icon"><use href="#i-calendar"/></svg></button>
+                    <button type="button" class="btn btn-sm btn-icon btn-primary icon-btn" onclick="syncCerts()" title="证书追平" aria-label="证书追平"><svg class="icon"><use href="#i-certificate"/></svg></button>
+                  </div>
+                </div>
+                <div class="card-body py-2 border-bottom">
+                  <div class="row g-2 align-items-center">
+                    <div class="col-6 col-lg-3">
+                      <div class="text-secondary small text-uppercase">当前班次</div>
+                      <div class="fw-semibold"><span id="plan-current">—</span> <span class="text-secondary small" id="plan-current-members">—</span></div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                      <div class="text-secondary small text-uppercase">下次切换</div>
+                      <div class="fw-semibold" id="plan-next">—</div>
+                      <div class="text-secondary small" id="plan-next-members">—</div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                      <div class="text-secondary small text-uppercase">轮换 / Timer</div>
+                      <div class="fw-semibold" id="plan-rotation">—</div>
+                      <div class="text-secondary small"><span id="plan-interval">—</span> · <span id="plan-timer">—</span></div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                      <div class="text-secondary small text-uppercase">配额</div>
+                      <div class="text-secondary small" id="plan-quota">—</div>
+                      <div class="text-secondary small" id="plan-note"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-vcenter card-table table-striped table-hover cdt-table">
+                    <thead><tr><th>主机</th><th>状态</th><th>站点</th><th>EIP</th><th>估计 / 限额</th><th>官方</th><th>证书</th></tr></thead>
+                    <tbody id="machrows"><tr><td colspan="7" class="text-secondary py-4">载入中…</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row row-cards mt-3" id="legs">
+            <div class="col-12">
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">节点</h3>
+                  <div class="card-actions text-secondary">端口可达 ≠ 真通</div>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-vcenter card-table table-hover node-table">
+                    <thead><tr><th>节点</th><th>协议</th><th>地址</th><th>结果</th><th></th></tr></thead>
+                    <tbody id="legrows"><tr><td colspan="5" class="text-secondary py-4">载入中…</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row row-cards mt-3">
+            <div class="col-lg-6">
+              <div class="card h-100">
+                <div class="card-header"><h3 class="card-title">发布状态</h3></div>
+                <div class="card-body" id="pub"></div>
+              </div>
+            </div>
+            <div class="col-lg-6" id="system">
+              <div class="card h-100">
+                <div class="card-header"><h3 class="card-title">系统</h3></div>
+                <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+                  <div>
+                    <div class="fw-semibold">Tailscale (tsnet)</div>
+                    <div class="text-secondary small">只更新三个 tsnet 节点的内嵌 Tailscale，不动系统 tailscaled 和 CDT。</div>
+                  </div>
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="text-secondary small" id="tsnetver"></span>
+                    <button class="btn btn-outline-secondary btn-sm" id="tsnetbtn" onclick="updateTsnet()">更新 Tailscale</button>
+                  </div>
+                </div>
+                <div class="card-footer text-secondary small" id="fleet-status">fleet-controller: —</div>
+              </div>
+            </div>
+          </div>
+
+          <dialog id="cdtModal" class="im-dialog" aria-labelledby="cdt-modal-title">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title" id="cdt-modal-title">添加 CDT</h3>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-sm btn-outline-secondary" onclick="cancelEditCdt()">关闭</button>
+                </div>
+              </div>
+              <div class="card-body" id="addcdt">
+                <div class="row g-2">
+                  <div class="col-6 col-md-2"><label class="form-label small" for="cdt-name">名称</label><input class="form-control form-control-sm" id="cdt-name" placeholder="HK-CDT6"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="cdt-site">站点</label><input class="form-control form-control-sm" id="cdt-site" placeholder="HK"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="cdt-region">Region</label><input class="form-control form-control-sm" id="cdt-region" placeholder="cn-hongkong"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="cdt-limit">流量上限 GB</label><input class="form-control form-control-sm" id="cdt-limit" type="number" value="188"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="cdt-cursym">币种符号</label><input class="form-control form-control-sm" id="cdt-cursym" value="$"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="cdt-curcode">币种代码</label><input class="form-control form-control-sm" id="cdt-curcode" value="USD"></div>
+                  <div class="col-12 col-md-6"><label class="form-label small" for="cdt-iid">Instance ID</label><input class="form-control form-control-sm" id="cdt-iid" placeholder="i-xxxxxxxxxxxxxxxx" autocomplete="off"></div>
+                  <div class="col-12 col-md-6"><label class="form-label small" for="cdt-ak">AccessKey ID</label><input class="form-control form-control-sm" id="cdt-ak" autocomplete="off" spellcheck="false"></div>
+                  <div class="col-12 col-md-6"><label class="form-label small" for="cdt-sk">AccessKey Secret</label><input class="form-control form-control-sm" id="cdt-sk" type="password" autocomplete="new-password" spellcheck="false"></div>
+                  <div class="col-12 col-md-6 d-none" id="cdt-paused-row">
+                    <div class="form-check mt-4">
+                      <input class="form-check-input" type="checkbox" id="cdt-paused">
+                      <label class="form-check-label small" for="cdt-paused">paused（暂停监控 / 不参与轮换）</label>
+                    </div>
+                  </div>
+                  <div class="col-12 col-md-6 d-flex align-items-end gap-2">
+                    <button class="btn btn-sm btn-primary" id="cdt-add-btn" onclick="addCdt()">登记备用机</button>
+                    <button class="btn btn-sm btn-outline-secondary hide" id="cdt-cancel-btn" onclick="cancelEditCdt()">取消编辑</button>
+                    <span class="text-secondary small ms-2" id="cdt-add-msg"></span>
+                  </div>
+                </div>
+                <div class="text-secondary small mt-2">AK/SK 只写入本机 600 配置，不回显；编辑时留空表示不修改。新机默认 paused，不进 S0–S4 轮换；不创建云主机。</div>
+              </div>
+            </div>
+          </dialog>
+
+          <dialog id="shiftModal" class="im-dialog" aria-labelledby="shift-modal-title">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title" id="shift-modal-title">编辑排班</h3>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-sm btn-outline-secondary" onclick="closeShiftEdit()">关闭</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="row g-2">
+                  <div class="col-12 col-md-3"><label class="form-label small" for="shift-start">轮换起点</label><input class="form-control form-control-sm" id="shift-start" type="datetime-local"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="shift-days">每班天数</label><input class="form-control form-control-sm" id="shift-days" type="number" min="1" max="30" step="1"></div>
+                  <div class="col-6 col-md-2"><label class="form-label small" for="shift-quota">换出阈值 GB</label><input class="form-control form-control-sm" id="shift-quota" type="number" min="1" max="188" step="0.1"></div>
+                  <div class="col-12 col-md-5"><label class="form-label small" for="shift-rotation">轮换顺序（S0–S4，逗号分隔）</label><input class="form-control form-control-sm" id="shift-rotation" placeholder="S2,S3,S4,S0,S1"></div>
+                </div>
+                <div class="row g-2 mt-1" id="shift-groups"></div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                  <button class="btn btn-sm btn-primary" id="shift-save" onclick="saveShift()">保存并验证</button>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="closeShiftEdit()">取消</button>
+                  <span class="text-secondary small" id="shift-edit-msg"></span>
+                </div>
+                <div class="text-secondary small mt-2">保存前会用候选配置跑一次 <code>cdt-multiday-shift.py --dry-run</code>；失败不落盘。</div>
+              </div>
+            </div>
+          </dialog>
+
+
+          <div class="row row-cards mt-3">
+            <div class="col-12">
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">巡检</h3>
+                  <div class="card-actions" id="hl"></div>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-vcenter card-table health-table">
+                    <thead><tr><th>时间 / 状态</th><th>检查</th></tr></thead>
+                    <tbody id="healthrows"><tr><td colspan="2" class="text-secondary py-4">载入中…</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row row-cards mt-3">
+            <div class="col-12">
+              <div class="card" id="rulescard">
+                <div class="card-header">
+                  <h3 class="card-title">分流规则 <span class="text-secondary small fw-normal">· 改动先过闸门</span></h3>
+                  <div class="card-actions text-secondary small" id="rmsg"></div>
+                </div>
+                <div class="card-body">
+                  <textarea id="rules" class="form-control" spellcheck="false"></textarea>
+                  <div class="mt-2"><button class="btn btn-primary btn-sm" onclick="saveRules()">保存并发布</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="alert alert-secondary hide mt-3" id="out"><pre id="outpre" class="mb-0"></pre></div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer footer-transparent d-print-none">
+      <div class="container-xl">
+        <div class="row text-center align-items-center">
+          <div class="col-12 text-secondary">Infra Mesh · Tabler + Apple · <a href="./classic">旧版控制台</a></div>
+        </div>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<script src="assets/tabler/tabler.min.js?v=1.8.2"></script>
+<script>
+try { localStorage.removeItem('ct'); } catch (_) {}
+let CSRF = '';
+let EDIT_CDT = '';
+let TSNET_POLL = null;
+let SHOW_IP = false;
+const REVEALED_IPS = new Set();
+let CU = 'console';
+try { CU = localStorage.getItem('cu') || 'console'; } catch (_) {}
+
+function themeMode() {
+  try {
+    const t = localStorage.getItem('im-theme');
+    return (t === 'light' || t === 'dark') ? t : 'auto';
+  } catch (_) { return 'auto'; }
+}
+function systemTheme() {
+  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}
+function effectiveTheme() {
+  const mode = themeMode();
+  return mode === 'auto' ? systemTheme() : mode;
+}
+function paintThemeButton() {
+  const mode = themeMode();
+  const theme = effectiveTheme();
+  const auto = document.getElementById('themeicon-auto');
+  const sun = document.getElementById('themeicon-sun');
+  const moon = document.getElementById('themeicon-moon');
+  if (auto) auto.classList.toggle('d-none', mode !== 'auto');
+  if (sun) sun.classList.toggle('d-none', mode !== 'light');
+  if (moon) moon.classList.toggle('d-none', mode !== 'dark');
+  const btn = document.getElementById('themebtn');
+  if (btn) {
+    const label = mode === 'auto'
+      ? '跟随系统（当前' + (theme === 'dark' ? '深色' : '浅色') + '）· 点击切换'
+      : (mode === 'light' ? '浅色模式' : '深色模式') + ' · 点击切换';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  const meta = document.getElementById('theme-color');
+  if (meta) meta.content = theme === 'light' ? '#f5f5f7' : '#0d1117';
+  const mt = document.getElementById('themebtn-m');
+  if (mt) mt.textContent = mode === 'auto' ? '主题：自动' : (mode === 'light' ? '主题：浅色' : '主题：深色');
+}
+function applyTheme() {
+  document.documentElement.setAttribute('data-bs-theme', effectiveTheme());
+  paintThemeButton();
+}
+function toggleTheme() {
+  const mode = themeMode();
+  const next = mode === 'auto' ? 'light' : mode === 'light' ? 'dark' : 'auto';
+  try { localStorage.setItem('im-theme', next); } catch (_) {}
+  applyTheme();
+}
+applyTheme();
+if (window.matchMedia) {
+  const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSchemeChange = () => { if (themeMode() === 'auto') applyTheme(); };
+  if (themeQuery.addEventListener) themeQuery.addEventListener('change', onSchemeChange);
+  else if (themeQuery.addListener) themeQuery.addListener(onSchemeChange);
+}
+function maskAddr(addr) {
+  if (addr == null || addr === '') return '—';
+  let s = String(addr);
+  s = s.replace(/\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b/g, '$1.$2.***.***');
+  s = s.replace(/\b([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}):[0-9a-fA-F:]+/g, '$1:***');
+  return s;
+}
+function ipHTML(addr) {
+  if (addr == null || addr === '') return '—';
+  const full = String(addr);
+  const masked = maskAddr(full);
+  if (masked === full) return esc(full);
+  if (SHOW_IP) return esc(full);
+  const shown = REVEALED_IPS.has(full);
+  return '<button type="button" class="ip-reveal" data-full="' + esc(full) +
+    '" data-mask="' + esc(masked) + '" title="' +
+    (shown ? '点击隐藏 IP' : '点击显示完整 IP') + '" onclick="toggleIP(this)">' +
+    esc(shown ? full : masked) + '</button>';
+}
+function toggleIP(el) {
+  const full = el.dataset.full || '';
+  if (REVEALED_IPS.has(full)) {
+    REVEALED_IPS.delete(full);
+    el.textContent = el.dataset.mask || '';
+    el.title = '点击显示完整 IP';
+  } else {
+    REVEALED_IPS.add(full);
+    el.textContent = full;
+    el.title = '点击隐藏 IP';
+  }
+}
+function paintIPButton() {
+  const b = $('ipbtn');
+  if (b) {
+    const label = SHOW_IP ? '隐藏 IP' : '显示 IP';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', SHOW_IP ? 'true' : 'false');
+  }
+  const off = $('ipicon-off'), on = $('ipicon-on');
+  if (off) off.classList.toggle('d-none', SHOW_IP);
+  if (on) on.classList.toggle('d-none', !SHOW_IP);
+  const mb = document.getElementById('ipbtn-m');
+  if (mb) mb.textContent = SHOW_IP ? '隐藏 IP' : '显示 IP';
+}
+function toggleIPs() {
+  SHOW_IP = !SHOW_IP;
+  if (!SHOW_IP) REVEALED_IPS.clear();
+  paintIPButton();
+  if (window.__lastStatus) {
+    renderMachines(window.__lastStatus, window.__lastCDT);
+    renderLegs(window.__lastStatus);
+  }
+}
+const BASE = '';
+const $ = id => document.getElementById(id);
+document.getElementById('lu').value = CU;
+document.getElementById('su').value = CU;
+paintIPButton();
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function certDate(s) { const d = new Date(s); return isNaN(d) ? s : d.toISOString().slice(0, 10); }
+function gb(v) { if (v == null || isNaN(v)) return '—'; v = Number(v); return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + 'G'; }
+function rate(v) { if (v == null || isNaN(v)) return '—'; v = Number(v); return v >= 1000 ? (v/1000).toFixed(2)+'Gbps' : v >= 1 ? v.toFixed(2)+'Mbps' : Math.round(v*1000)+'kbps'; }
+function fail(msg) { $('sub').innerHTML = '<span class="text-danger">' + esc(msg) + '</span>'; }
+function setLogoutVisible(show) {
+  ['logoutbtn', 'logoutbtn-m'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hide', !show);
+  });
+}
+function showLogin(msg, totp) {
+  $('app').classList.add('hide'); $('setuppanel').classList.add('hide'); $('login').classList.remove('hide');
+  $('totprow').classList.toggle('hide', !totp); setLogoutVisible(false);
+  $('lerr').textContent = msg || ''; $('sub').textContent = '需要登录'; CSRF = '';
+}
+function showSetup() {
+  $('app').classList.add('hide'); $('login').classList.add('hide'); $('setuppanel').classList.remove('hide');
+  setLogoutVisible(false); $('serr').textContent = ''; $('sub').textContent = '首次设置'; CSRF = '';
+}
+function loggedIn() { $('login').classList.add('hide'); $('setuppanel').classList.add('hide'); $('app').classList.remove('hide'); setLogoutVisible(true); }
+
+async function api(p, m, b) {
+  const h = {'Content-Type': 'application/json'}; if (CSRF) h['X-CSRF-Token'] = CSRF;
+  let r;
+  try { r = await fetch(BASE + p, {method: m || 'GET', headers: h, credentials: 'same-origin', body: b ? JSON.stringify(b) : null}); }
+  catch (e) { fail('连不上控制台服务：' + (e.message || e)); throw e; }
+  if (r.status === 401) {
+    let d = {}; try { d = await r.json(); } catch (_) {}
+    if (d.setup_required) showSetup(); else showLogin(d.totp ? '请输入密码和动态码' : '请登录', d.totp);
+    throw new Error('401');
+  }
+  if (r.status === 403) {
+    let d = {}; try { d = await r.json(); } catch (_) {}
+    if (d.error === 'csrf') { CSRF = ''; fail('会话已刷新，请再试一次'); throw new Error('csrf'); }
+  }
+  if (!r.ok) { fail('请求失败 HTTP ' + r.status + '（' + BASE + p + '）'); throw new Error('http ' + r.status); }
+  if (!(r.headers.get('content-type') || '').includes('json')) { fail('返回的不是 JSON'); throw new Error('badct'); }
+  return r.json();
+}
+
+async function doLogin(e) {
+  if (e) e.preventDefault();
+  const username = $('lu').value.trim() || 'console', password = $('lp').value, totp = $('lt').value.trim();
+  $('lerr').textContent = '登录中…';
+  let r, d = {};
+  try { r = await fetch(BASE + '/api/login', {method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password,totp})}); d = await r.json().catch(() => ({})); }
+  catch (_) { $('lerr').textContent = '连不上控制台服务'; return; }
+  if (r.ok) { CSRF = d.csrf || ''; try { localStorage.setItem('cu', username); } catch (_) {} $('lp').value = ''; $('lt').value = ''; loggedIn(); load(true); return; }
+  if (d.error === 'setup_required') { showSetup(); return; }
+  $('lerr').textContent = d.error === 'bad_credentials' ? '用户名或密码错误' : d.error === 'totp' ? '动态码不对' : d.error === 'rate_limited' ? '失败次数过多，5 分钟后再试' : (d.out || ('登录失败 HTTP ' + r.status));
+}
+async function doSetup(e) {
+  if (e) e.preventDefault();
+  const username = $('su').value.trim() || 'console', p = $('sp').value, p2 = $('sp2').value;
+  if (p !== p2) { $('serr').textContent = '两次密码不一致'; return; }
+  $('serr').textContent = '设置中…';
+  let r, d = {};
+  try { r = await fetch(BASE + '/api/setup', {method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:p})}); d = await r.json().catch(() => ({})); }
+  catch (_) { $('serr').textContent = '连不上控制台服务'; return; }
+  if (r.ok) { CSRF = d.csrf || ''; try { localStorage.setItem('cu', username); } catch (_) {} $('sp').value = ''; $('sp2').value = ''; loggedIn(); load(true); return; }
+  if (d.error === 'already_set') { showLogin('已经设置过了，请登录'); return; }
+  $('serr').textContent = d.out || ('设置失败 HTTP ' + r.status);
+}
+async function doLogout() {
+  try { await fetch(BASE + '/api/logout', {method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'}); } catch (_) {}
+  showLogin('已退出');
+}
+function show(t) { $('out').classList.remove('hide'); $('outpre').textContent = t || ''; }
+function mark(v) { return v === 'ok' ? '<span class="text-green">通</span>' : v === 'fail' ? '<span class="text-red">不通</span>' : v === 'missing' ? '<span class="text-yellow">无探针</span>' : v === 'busy' ? '<span class="text-yellow">忙</span>' : '<span class="text-secondary">未测</span>'; }
+
+function stateBadge(m) {
+  if (m.paused) return '<span class="badge bg-yellow-lt">paused</span>';
+  if (String(m.state || '').includes('运行')) return '<span class="text-green"><span class="status-dot bg-green"></span>运行中</span>';
+  if (String(m.state || '').includes('停机')) return '<span class="text-secondary"><span class="status-dot bg-secondary"></span>停机</span>';
+  return '<span class="text-secondary">' + esc(m.state || '—') + '</span>';
+}
+function progressBar(m) {
+  const p = Number(m.percent || 0), lim = Number(m.limit_gb || 188);
+  const est = m.estimate_gb == null ? '—' : Number(m.estimate_gb).toFixed(2) + 'G';
+  const cls = p >= 100 ? 'bg-red' : (p >= 80 ? 'bg-yellow' : 'bg-green');
+  return '<div class="d-flex align-items-center gap-2"><span class="mono">' + est + ' / ' + lim + 'G</span>' +
+    '<div class="progress flex-grow-1" role="progressbar" aria-valuenow="' + p + '" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar ' + cls + '" style="width:' + Math.min(100,p).toFixed(1) + '%"></div></div>' +
+    '<span class="text-secondary smallish">' + (m.percent == null ? '—' : p.toFixed(1) + '%') + '</span></div>';
+}
+
+function renderFleet(f) {
+  const el = $('fleet-status');
+  if (!el) return;
+  if (!f || f.state === 'missing') {
+    el.innerHTML = '<span class="text-yellow">fleet-controller: state 未生成</span>';
+    return;
+  }
+  const s = f.summary || {};
+  el.textContent = 'fleet-controller: ' + (f.state || '?') + ' · ' +
+    (s.accounts == null ? '?' : s.accounts) + ' 台 · running ' + (s.running == null ? '?' : s.running) +
+    ' · errors ' + (s.errors == null ? '?' : s.errors) + ' · ' + (f.generated_at || '—');
+  const st = $('stat-traffic'); if (st) st.textContent = gb(s.traffic_gb);
+  const ss = $('stat-traffic-sub'); if (ss) ss.textContent = (s.accounts || 0) + ' 台 · running ' + (s.running || 0);
+}
+
+function renderShiftPlan(p) {
+  if (!p) return;
+  const cur = p.current || {};
+  $('plan-current').textContent = cur.group || '—';
+  $('plan-current-members').textContent = (cur.members || []).join(' · ') || '—';
+  $('plan-next').textContent = p.next_at || '—';
+  $('plan-next-members').textContent = p.next_group
+    ? p.next_group + ' · ' + (p.next_members || []).join(' · ') : '—';
+  $('plan-rotation').textContent = (p.rotation || []).join(' → ') || '—';
+  $('plan-interval').textContent = p.slot_days ? '每 ' + p.slot_days + ' 天 · 北京 04:00' : '—';
+  $('plan-timer').innerHTML = '<span class="badge ' + (p.timer === 'active' ? 'bg-green-lt' : 'bg-red-lt') +
+    '">' + esc(p.timer || 'unknown') + '</span>';
+  $('plan-quota').textContent = p.quota_remaining_gb ? '剩余 <' + p.quota_remaining_gb + 'G 提前换出' : '';
+  window.__shiftPlan = p;
+  $('plan-note').textContent = p.config_error
+    ? '配置读取失败：' + p.config_error
+    : p.precheck_fail
+      ? 'Precheck 失败记录：' + JSON.stringify(p.precheck_fail)
+      : '可编辑：保存前会跑一次 cdt-multiday-shift.py --dry-run，失败不落盘。';
+  const eb = $('shift-edit-btn');
+  if (eb) eb.disabled = !p.editable || !!p.config_error;
+}
+
+function openShiftEdit() {
+  const p = window.__shiftPlan;
+  if (!p || !p.config) return;
+  const c = p.config;
+  $('shift-start').value = (c.rotation_start || '').slice(0, 16);
+  $('shift-days').value = c.slot_days || 2;
+  $('shift-quota').value = c.quota_remaining_gb || 30;
+  $('shift-rotation').value = (c.rotation || []).join(',');
+  $('shift-groups').innerHTML = ['S0', 'S1', 'S2', 'S3', 'S4'].map(k =>
+    '<div class="col-12 col-md-6"><label class="form-label small" for="shift-group-' + k + '">' + k + '</label>' +
+    '<input class="form-control form-control-sm" id="shift-group-' + k + '" value="' +
+    esc(((c.groups || {})[k] || []).join(',')) + '" placeholder="HK-CDT1,HK-CDT2"></div>'
+  ).join('');
+  $('shift-edit-msg').textContent = '';
+  const d = $('shiftModal');
+  if (d) {
+    if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); }
+    else d.setAttribute('open', '');
+  }
+}
+
+function closeShiftEdit() {
+  const d = $('shiftModal');
+  if (d) {
+    if (typeof d.close === 'function' && d.open) d.close();
+    else d.removeAttribute('open');
+  }
+  $('shift-edit-msg').textContent = '';
+}
+
+async function addCdt() {
+  const msg = $('cdt-add-msg'), btn = $('cdt-add-btn');
+  const editing = !!EDIT_CDT;
+  const payload = {
+    name: $('cdt-name').value.trim(),
+    site: $('cdt-site').value.trim(),
+    region: $('cdt-region').value.trim(),
+    instance_id: $('cdt-iid').value.trim(),
+    traffic_limit_gb: Number($('cdt-limit').value),
+    currency_symbol: $('cdt-cursym').value.trim(),
+    currency_code: $('cdt-curcode').value.trim().toUpperCase()
+  };
+  const ak = $('cdt-ak').value.trim(), sk = $('cdt-sk').value;
+  if (ak || sk || !editing) { payload.ak = ak; payload.sk = sk; }
+  if (editing) payload.paused = $('cdt-paused').checked;
+  msg.textContent = editing ? '保存中…' : '登记中…'; btn.disabled = true;
+  try {
+    const r = await fetch(BASE + (editing ? '/api/cdt/edit' : '/api/cdt/add'), {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF},
+      body: JSON.stringify(payload)
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.out || d.error || ('HTTP ' + r.status));
+    const okmsg = d.out || (editing ? '已保存' : '已登记');
+    cancelEditCdt();
+    show(okmsg);
+    load(true);
+  } catch (e) {
+    msg.textContent = '失败：' + (e.message || e);
+  } finally { btn.disabled = false; }
+}
+
+function showCdtModal() {
+  const d = $('cdtModal');
+  if (!d) return;
+  if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); }
+  else d.setAttribute('open', '');
+}
+function hideCdtModal() {
+  const d = $('cdtModal');
+  if (!d) return;
+  if (typeof d.close === 'function' && d.open) d.close();
+  else d.removeAttribute('open');
+}
+function resetCdtForm() {
+  EDIT_CDT = '';
+  $('cdt-name').readOnly = false;
+  $('cdt-name').value = ''; $('cdt-site').value = ''; $('cdt-region').value = '';
+  $('cdt-iid').value = ''; $('cdt-limit').value = 188;
+  $('cdt-cursym').value = '$'; $('cdt-curcode').value = 'USD';
+  $('cdt-ak').value = ''; $('cdt-sk').value = '';
+  $('cdt-ak').placeholder = ''; $('cdt-sk').placeholder = '';
+  $('cdt-paused').checked = false;
+  $('cdt-paused-row').classList.add('d-none');
+  $('cdt-add-btn').textContent = '登记备用机';
+  $('cdt-cancel-btn').classList.add('hide');
+  $('cdt-add-msg').textContent = '';
+}
+function openAddCdt() {
+  resetCdtForm();
+  $('cdt-modal-title').textContent = '添加 CDT';
+  showCdtModal();
+}
+
+function editCdt(name) {
+  const m = (window.__CDT_ROWS || []).find(x => x.name === name);
+  if (!m) return;
+  EDIT_CDT = name;
+  $('cdt-name').value = name;
+  $('cdt-name').readOnly = true;
+  $('cdt-site').value = (m.site && m.site !== '?') ? m.site : '';
+  $('cdt-region').value = m.region || '';
+  $('cdt-iid').value = m.instance_id || '';
+  $('cdt-limit').value = m.limit_gb || 188;
+  $('cdt-cursym').value = m.currency_symbol || '$';
+  $('cdt-curcode').value = m.currency_code || 'USD';
+  $('cdt-ak').value = ''; $('cdt-sk').value = '';
+  $('cdt-ak').placeholder = '留空则不修改';
+  $('cdt-sk').placeholder = '留空则不修改';
+  $('cdt-paused').checked = !!m.paused;
+  $('cdt-paused-row').classList.remove('d-none');
+  $('cdt-add-btn').textContent = '保存修改';
+  $('cdt-cancel-btn').classList.remove('hide');
+  $('cdt-add-msg').textContent = '';
+  $('cdt-modal-title').textContent = '编辑 CDT · ' + name;
+  showCdtModal();
+}
+
+function cancelEditCdt() {
+  resetCdtForm();
+  hideCdtModal();
+}
+
+async function saveShift() {
+  const p = window.__shiftPlan;
+  if (!p || !p.config) return;
+  const groups = {};
+  ['S0', 'S1', 'S2', 'S3', 'S4'].forEach(k => {
+    groups[k] = ($('shift-group-' + k).value || '').split(',').map(x => x.trim()).filter(Boolean);
+  });
+  const payload = {
+    rotation_start: $('shift-start').value,
+    slot_days: Number($('shift-days').value),
+    quota_remaining_gb: Number($('shift-quota').value),
+    rotation: ($('shift-rotation').value || '').split(',').map(x => x.trim()).filter(Boolean),
+    groups: groups
+  };
+  const msg = $('shift-edit-msg'), btn = $('shift-save');
+  msg.textContent = '保存并 dry-run 验证中…'; btn.disabled = true;
+  try {
+    const r = await fetch(BASE + '/api/shift', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF},
+      body: JSON.stringify(payload)
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.out || d.error || ('HTTP ' + r.status));
+    msg.textContent = d.out || '已保存';
+    show(d.out || '排班已保存');
+    closeShiftEdit();
+    load(true);
+  } catch (e) {
+    msg.textContent = '保存失败：' + (e.message || e);
+    show('排班保存失败：' + (e.message || e));
+  } finally { btn.disabled = false; }
+}
+
+function renderMachines(d, cdt) {
+  window.__lastStatus = d; window.__lastCDT = cdt;
+  const guard = {}; (d.machines || []).forEach(g => guard[g.name] = g);
+  const s = (cdt && cdt.shift) || {};
+  $('shift-group').textContent = s.group || '—';
+  $('shift-members').textContent = (s.members || []).join(' · ') || '—';
+  const allMachines = (cdt && cdt.machines) ? cdt.machines : (d.machines || []);
+  $('online-count').textContent = allMachines.filter(m => !m.paused).length || '—';
+  const ot = $('online-total'); if (ot) ot.textContent = allMachines.length || 5;
+  $('health-state').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
+  $('header-health').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
+  $('updated-at').textContent = cdt && cdt.at ? cdt.at : '—';
+  const rows = (cdt && cdt.machines && cdt.machines.length) ? cdt.machines : (d.machines || []);
+  window.__CDT_ROWS = rows;
+  $('machmeta').textContent = cdt ? ('数据 ' + (cdt.at || '—') + ' · ' + (cdt.month || '') +
+    (cdt.loading ? ' · 正在补 vnstat…' : '')) : '';
+  $('machrows').innerHTML = rows.map(m => {
+    const g = guard[m.name] || {};
+    const extra = [];
+    if (m.vnstat) { const v = m.vnstat; extra.push('计费 ' + gb(v.month_billed_gb) + ' · tx ' + gb(v.month_tx_gb) + ' / rx ' + gb(v.month_rx_gb) + ' · 今日 ' + gb(v.day_billed_gb)); }
+    else if (m.last) extra.push('vnstat 上次 ' + m.last.at + '：' + gb(m.last.month_billed_gb));
+    if (g.why) extra.push(g.why);
+    if (m.bill || g.bill) extra.push((m.bill || g.bill) + (m.bill_source === 'cache' ? '（缓存）' : m.bill_source === 'fleet' ? '（collector）' : ''));
+    const cert = m.cert ? '<span class="smallish" title="' + esc(m.cert.domain) + '">' + esc(certDate(m.cert.expiry)) + '</span>' : '<span class="text-secondary">—</span>';
+    return '<tr><td data-label="主机" class="fw-semibold">' + esc(m.name) +
+      ' <button type="button" class="btn btn-sm btn-outline-secondary icon-btn-sm ms-1" onclick="editCdt(\'' + esc(m.name) + '\')" title="编辑 CDT" aria-label="编辑 CDT"><svg class="icon"><use href="#i-edit"/></svg></button>' +
+      '<div class="text-secondary smallish">' + (extra.length ? esc(extra.join(' · ')) : '') + '</div></td>' +
+      '<td data-label="状态">' + stateBadge(m) + '</td><td data-label="站点"><span class="badge bg-secondary-lt">' + esc(m.site || '—') + '</span></td>' +
+      '<td data-label="EIP" class="mono">' + ipHTML(m.public_ip) + '</td><td data-label="流量">' + progressBar(m) + '</td>' +
+      '<td data-label="官方" class="mono">' + (m.official_gb == null ? '—' : Number(m.official_gb).toFixed(2) + 'G') + '</td><td data-label="证书">' + cert + '</td></tr>';
+  }).join('') || '<tr><td colspan="7" class="text-secondary py-4">读不到 CDT 状态</td></tr>';
+}
+
+function renderLegs(d) {
+  const R = d.probe.results || {};
+  $('legrows').innerHTML = (d.legs || []).map(l => {
+    const r = R[l.name] || {}, off = (d.disabled || []).includes(l.name);
+    const addr = ipHTML(l.addr);
+    const pr = r.probe ? mark(r.probe.state) + (r.ms !== undefined ? ' <span class="badge bg-secondary-lt">' + r.ms + 'ms</span>' : '') : '<span class="text-yellow">只看了端口</span>';
+    return '<tr class="legrow' + (off ? ' opacity-50' : '') + '"><td data-label="节点" class="fw-semibold">' + esc(l.name) + (off ? ' <span class="badge bg-yellow-lt">已关</span>' : '') + '</td>' +
+      '<td data-label="协议"><span class="badge bg-secondary-lt">' + esc(l.kind) + '</span></td><td data-label="地址" class="mono addr">' + addr + '</td><td data-label="结果">' + pr + (r.at ? ' <span class="text-secondary smallish">' + esc(r.at) + '</span>' : '') + '</td>' +
+      '<td data-label="操作" class="text-end"><button class="btn btn-sm btn-outline-secondary" onclick="probe([\'' + esc(l.name) + '\'])">探</button> ' +
+      '<button class="btn btn-sm btn-outline-secondary" onclick="toggle(\'' + esc(l.name) + '\',' + (!off) + ')">' + (off ? '打开' : '关掉') + '</button></td></tr>';
+  }).join('') || '<tr><td colspan="5" class="text-secondary py-4">没有节点</td></tr>';
+}
+function renderHealth(d) {
+  const h = d.health || {}, es = h.entries || [];
+  const badge = h.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt';
+  $('hl').innerHTML = '<span class="badge ' + badge + '">' + esc(h.state || '?') + '</span> · 最近 ' + es.length + ' 次';
+  $('healthrows').innerHTML = es.map(e => {
+    const at = String(e.at || '').slice(11, 19);
+    const checks = [];
+    if (e.google) checks.push('G' + e.google);
+    if (e.cloudflare) checks.push('CF' + e.cloudflare);
+    if (e.ion !== undefined) checks.push('ion' + (e.ion ? '✓' : '✗'));
+    if (e.us_pool !== undefined) checks.push('US' + (e.us_pool ? '✓' : '✗'));
+    const ent = [e.entry_443, e.entry_28445, e.entry_28451, e.entry_28452].filter(Boolean).length;
+    checks.push(ent + '/4');
+    return '<tr><td class="mono health-time">' + esc(at) + ' <span class="badge ' + (e.state === 'ok' ? 'bg-green-lt' : 'bg-red-lt') + '">' + esc(e.state || '?') + '</span></td><td class="smallish health-checks">' + esc(checks.join(' ')) + '</td></tr>';
+  }).join('') || '<tr><td colspan="2" class="text-secondary py-4">暂无巡检记录</td></tr>';
+}
+function renderPublished(d) {
+  const p = d.published || {}, rel = ts => { if (!ts) return ''; const m = Math.max(0, Math.round(Date.now()/1000 - ts)/60); return m < 1 ? '刚刚' : m < 60 ? Math.round(m) + ' 分钟前' : m < 1440 ? Math.round(m/60) + ' 小时前' : Math.round(m/1440) + ' 天前'; };
+  $('pub').innerHTML = '<div class="row g-3">' + [['Surge','conf',p.surge],['Clash Verge','yaml',p.clash]].map(([n,fmt,v]) =>
+    '<div class="col-12 col-md-6"><div class="border rounded p-3 h-100"><div class="d-flex justify-content-between"><span class="fw-semibold">' + n + '</span><span class="badge bg-secondary-lt">' + fmt + '</span></div>' +
+    '<div class="mt-2 ' + (v ? '' : 'text-yellow') + '">' + (v ? esc(v.at) : '没发布过') + '</div><div class="text-secondary smallish">' + (v ? rel(v.ts) : '') + '</div></div></div>').join('') +
+    '</div><div class="text-secondary small mt-2">' + (p.nodes || 0) + ' 节点 · ' + (p.rules || 0) + ' 规则</div>';
+  renderHealth(d);
+}
+
+function renderTsnet(d) {
+  if (TSNET_POLL) { clearTimeout(TSNET_POLL); TSNET_POLL = null; }
+  const st = d.state || 'idle', btn = $('tsnetbtn'), ver = $('tsnetver');
+  if (btn) btn.disabled = st === 'running';
+  if (st === 'running') {
+    ver.textContent = '更新中… ' + (d.phase || '');
+    TSNET_POLL = setTimeout(tsnetStatus, 2000);
+  } else if (st === 'success') {
+    ver.textContent = (d.version || d.latest || '') + ' · 已更新';
+  } else if (st === 'failed') {
+    ver.innerHTML = '<span class="text-red">更新失败</span>';
+  } else {
+    ver.textContent = d.version ? 'tsnet ' + d.version : '';
+  }
+}
+async function tsnetStatus() {
+  try { renderTsnet(await api('/api/tsnet')); } catch (_) {}
+}
+async function updateTsnet() {
+  if (TSNET_POLL) return;
+  if (!confirm('更新 guard / console / monitor 的 tsnet Tailscale？构建和重启期间这些入口会短暂中断。继续？')) return;
+  const r = await api('/api/tsnet/update', 'POST', {});
+  show(r.out || '已开始更新');
+  tsnetStatus();
+}
+
+async function load(force) {
+  const cp = api('/api/cdt' + (force ? '?force=1' : '')).catch(() => null);
+  let d;
+  try { d = await api('/api/status'); } catch (e) { return; }
+  if (d.build) { if (window.__b === undefined) window.__b = d.build; else if (window.__b !== d.build) { location.reload(); return; } }
+  loggedIn(); CSRF = d.csrf || CSRF;
+  $('sub').textContent = new Date().toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'});
+  renderShiftPlan(d.shift_plan);
+  renderFleet(d.fleet);
+  tsnetStatus();
+  const cdt = await cp;
+  renderMachines(d, cdt);
+  renderLegs(d);
+  renderPublished(d);
+  if (cdt && cdt.loading) setTimeout(() => load(), 1500);
+  if (force) { try { const r = await api('/api/rules'); $('rules').value = r.text; } catch (_) {} }
+  if (d.probe.running) setTimeout(() => load(), 3000);
+}
+
+async function syncCerts() {
+  const r = await api('/api/cdt/sync', 'POST', {});
+  show((r.ok ? '证书追平完成\n' : '证书追平失败\n') + (r.out || ''));
+  load(true);
+}
+async function toggle(n, off) {
+  if (off && !confirm('关掉「' + n + '」会自动重新发布；客户端需更新订阅。继续？')) return;
+  const r = await api('/api/legs', 'POST', {name:n, disabled:off}); show(r.out); load();
+}
+async function probe(names) { const r = await api('/api/probe', 'POST', names ? {names} : {}); show(r.out); setTimeout(() => load(), 2500); }
+async function pub() { const r = await api('/api/publish', 'POST', {}); show(r.out); load(); }
+async function saveRules() {
+  $('rmsg').textContent = '检查中…';
+  const r = await api('/api/rules', 'POST', {text:$('rules').value});
+  $('rmsg').innerHTML = r.ok ? '<span class="text-green">已发布 ✓</span>' : '<span class="text-red">未通过，已回退</span>';
+  show(r.out); load();
+}
+function bindDialog(id, fn) {
+  const d = $(id);
+  if (!d) return;
+  d.addEventListener('click', e => { if (e.target === d) fn(); });
+  d.addEventListener('cancel', e => { e.preventDefault(); fn(); });
+}
+bindDialog('cdtModal', cancelEditCdt);
+bindDialog('shiftModal', closeShiftEdit);
+load(true);
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

@@ -6,6 +6,10 @@ This is a Phase 1 component for replacing the monitoring side of
 [`aliyun-guard`](https://github.com/Felix666-ship-it/aliyun-guard) without
 copying the whole guard program.
 
+A source snapshot of the production Infra Mesh console UI (Tabler + Apple
+theme) is in [`console/`](console/README.md). It is frontend-only and requires
+the infra-mesh `stack-console.py` API to run.
+
 It only:
 
 - queries ECS instance status;
