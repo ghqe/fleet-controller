@@ -437,6 +437,10 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
         name = a.get("name")
         if not name:
             continue
+        # 监控已暂停（非当班）的机器不参与告警：它们停机/被临时拉起时正文只显示
+        # “监控已暂停”，状态变化却仍会触发推送，看起来像重复误报（2026-12-12）。
+        if a.get("paused"):
+            continue
         status = str(a.get("status") or "Unknown")
         new_status[name] = status
         pct = a.get("traffic_percent")
