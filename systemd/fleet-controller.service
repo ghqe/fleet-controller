@@ -1,0 +1,17 @@
+[Unit]
+Description=Read-only Aliyun ECS/CDT fleet collector
+Documentation=https://github.com/ghqe/fleet-controller
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/aliyun-guard/venv/bin/python /opt/fleet-controller/fleet_controller.py --config /data/config.json --state /data/fleet-state.json
+Restart=always
+RestartSec=5
+StateDirectory=fleet-controller
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+config.json
+fleet-state.json
+*.state.json
+*.log

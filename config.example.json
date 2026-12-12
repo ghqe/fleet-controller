@@ -1,0 +1,22 @@
+{
+  "interval_seconds": 60,
+  "billing_cache_seconds": 3600,
+  "users": [
+    {
+      "name": "HK-CDT1",
+      "ak": "<access-key>",
+      "sk": "<secret-key>",
+      "region": "cn-hongkong",
+      "instance_id": "i-xxxxxxxxxxxxxxxx",
+      "traffic_limit_gb": 188,
+      "site": "HK",
+      "billing": {
+        "enabled": true,
+        "endpoint": "business.aliyuncs.com",
+        "region": "cn-hangzhou",
+        "currency_code": "USD",
+        "currency_symbol": "$"
+      }
+    }
+  ]
+}
