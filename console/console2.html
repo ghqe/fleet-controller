@@ -188,6 +188,21 @@
   @media (min-width: 768px) {
     .cdt-node .icon { width: 1.3rem; height: 1.3rem; }
   }
+  /* 流量进度条与五台服务器图标同宽同高，两张卡的第三行对齐。 */
+  .stat-traffic-meter {
+    position: relative;
+    width: calc(5 * 1.15rem + 4 * .4rem);
+    height: 1.15rem;
+  }
+  .stat-traffic-meter .progress { width: 100%; height: 100%; border-radius: .5rem; }
+  .stat-traffic-meter .progress-bar { height: 100%; }
+  .stat-traffic-pct {
+    position: absolute; right: .4rem; top: 50%; transform: translateY(-50%);
+    font-size: .75rem; line-height: 1; color: var(--tblr-secondary);
+  }
+  @media (min-width: 768px) {
+    .stat-traffic-meter { width: calc(5 * 1.3rem + 4 * .4rem); height: 1.3rem; }
+  }
   /* 两张总览卡同一行，row-deck 自动等高；数值同一水平。 */
   #overview .stat-value { min-height: 1.75rem; display: flex; align-items: center; }
 </style>
@@ -432,11 +447,11 @@
                     <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
                   </div>
                   <div class="stat-value mt-2" id="stat-traffic">—</div>
-                  <div class="d-flex align-items-center gap-2 mt-1" title="官方月流量 / 5 台合计额度">
-                    <div class="progress flex-grow-1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="stat-traffic-meter mt-1" title="官方月流量 / 5 台合计额度">
+                    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                       <div class="progress-bar bg-green" id="stat-traffic-fill" style="width:0%"></div>
                     </div>
-                    <span class="text-secondary small" id="stat-traffic-pct">—</span>
+                    <span class="stat-traffic-pct" id="stat-traffic-pct">—</span>
                   </div>
                 </div>
               </div>
