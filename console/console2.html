@@ -188,12 +188,8 @@
   @media (min-width: 768px) {
     .cdt-node .icon { width: 1.3rem; height: 1.3rem; }
   }
-  /* 两张总览卡同一行，row-deck 自动等高；标题/脚注同字号，脚注贴底。 */
-  #overview .card-body { display: flex; flex-direction: column; }
+  /* 两张总览卡同一行，row-deck 自动等高；数值同一水平。 */
   #overview .stat-value { min-height: 1.75rem; display: flex; align-items: center; }
-  #overview .card-body > .text-secondary.mt-1:last-child {
-    margin-top: auto !important; font-size: .75rem; line-height: 1.4;
-  }
 </style>
 <link rel="stylesheet" href="assets/tabler/tabler-apple.css?v=20261213a">
 </head>
@@ -425,7 +421,6 @@
                   </div>
                   <div class="stat-value mt-2" id="shift-group">—</div>
                   <div class="cdt-nodes mt-1" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
-                  <div class="text-secondary small mt-1" id="shift-members">—</div>
                 </div>
               </div>
             </div>
@@ -443,7 +438,6 @@
                     </div>
                     <span class="text-secondary small" id="stat-traffic-pct">—</span>
                   </div>
-                  <div class="text-secondary small mt-1" id="stat-traffic-sub">—</div>
                 </div>
               </div>
             </div>
@@ -868,7 +862,6 @@ function renderFleet(f) {
     (s.accounts == null ? '?' : s.accounts) + ' 台 · running ' + (s.running == null ? '?' : s.running) +
     ' · errors ' + (s.errors == null ? '?' : s.errors) + ' · ' + (f.generated_at || '—');
   const st = $('stat-traffic'); if (st) st.textContent = gb(s.traffic_gb);
-  const ss = $('stat-traffic-sub'); if (ss) ss.textContent = (s.accounts || 0) + ' 台 · running ' + (s.running || 0);
   const used = Number(s.traffic_gb), limitGb = (Number(s.accounts) || 5) * 188;
   const fill = $('stat-traffic-fill'), pctEl = $('stat-traffic-pct');
   if (fill && pctEl) {
@@ -1086,8 +1079,6 @@ function renderMachines(d, cdt) {
   const guard = {}; (d.machines || []).forEach(g => guard[g.name] = g);
   const s = (cdt && cdt.shift) || {};
   $('shift-group').textContent = s.group || '—';
-  const members = (s.members || []).map(x => String(x).replace(/^HK-/, '')).join(' · ');
-  $('shift-members').textContent = members || '—';
   const allMachines = (cdt && cdt.machines) ? cdt.machines : (d.machines || []);
   const onCount = allMachines.filter(m => !m.paused).length;
   $('online-count').textContent = allMachines.length ? onCount : '—';
