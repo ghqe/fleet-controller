@@ -6,7 +6,7 @@ the production repository:
 - `ghqe/infra-mesh` — `scripts/console2.html`, `scripts/cdt-page.html`,
   `scripts/assets/tabler/`
 
-Snapshot date: **2026-12-12** (infra-mesh `8bf811c`).
+Snapshot date: **2026-12-13** (infra-mesh `a690cbc`, `console2.html` refreshed).
 
 ## What is here
 

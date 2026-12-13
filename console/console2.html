@@ -176,6 +176,20 @@
     .cdt-table td[data-label="流量"] > div > .text-secondary { order: 1; flex: 0 0 auto; font-size: .68rem; }
     .cdt-table td[data-label="流量"] > div > .mono { order: 2; }
   }
+  .cdt-nodes { display: flex; align-items: center; gap: .4rem; flex-wrap: nowrap; min-height: 1.4rem; }
+  .cdt-node {
+    display: inline-flex; align-items: center;
+    color: var(--apple-secondary, #8b949e); opacity: .28;
+    transition: color .2s, opacity .2s, filter .2s;
+  }
+  .cdt-node .icon { width: 1.2rem; height: 1.2rem; }
+  .cdt-node.on {
+    color: var(--tblr-green, #2fb344); opacity: 1;
+    filter: drop-shadow(0 0 4px rgba(47, 179, 68, .6));
+  }
+  @media (min-width: 768px) {
+    .cdt-node .icon { width: 1.35rem; height: 1.35rem; }
+  }
 </style>
 <link rel="stylesheet" href="assets/tabler/tabler-apple.css?v=20261213a">
 </head>
@@ -413,11 +427,9 @@
             <div class="col-6 col-lg-3">
               <div class="card">
                 <div class="card-body">
-                  <div class="d-flex align-items-center justify-content-between">
-                    <div class="subheader">CDT 在线</div>
-                    <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
-                  </div>
+                  <div class="subheader">CDT 在线</div>
                   <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary fs-3"> / <span id="online-total">5</span></span></div>
+                  <div class="cdt-nodes mt-2" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
                   <div class="text-secondary small mt-1">按 fleet-control paused</div>
                 </div>
               </div>
@@ -1051,6 +1063,21 @@ async function saveShift() {
   } finally { btn.disabled = false; }
 }
 
+function cdtNum(name) {
+  const m = String(name == null ? '' : name).match(/(\d+)/);
+  return m ? Number(m[1]) : 99;
+}
+function renderCdtNodes(ms) {
+  const el = $('cdt-nodes');
+  if (!el) return;
+  const nodes = (ms || []).slice().sort((a, b) => cdtNum(a.name) - cdtNum(b.name));
+  el.innerHTML = nodes.map(m => {
+    const on = !m.paused;
+    const label = (m.name || 'CDT') + ' · ' + (m.state || (on ? '在线' : '停机'));
+    return '<span class="cdt-node ' + (on ? 'on' : 'off') + '" title="' + esc(label) +
+      '" aria-label="' + esc(label) + '"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span>';
+  }).join('');
+}
 function renderMachines(d, cdt) {
   window.__lastStatus = d; window.__lastCDT = cdt;
   const guard = {}; (d.machines || []).forEach(g => guard[g.name] = g);
@@ -1058,8 +1085,10 @@ function renderMachines(d, cdt) {
   $('shift-group').textContent = s.group || '—';
   $('shift-members').textContent = (s.members || []).join(' · ') || '—';
   const allMachines = (cdt && cdt.machines) ? cdt.machines : (d.machines || []);
-  $('online-count').textContent = allMachines.filter(m => !m.paused).length || '—';
+  const onCount = allMachines.filter(m => !m.paused).length;
+  $('online-count').textContent = allMachines.length ? onCount : '—';
   const ot = $('online-total'); if (ot) ot.textContent = allMachines.length || 5;
+  renderCdtNodes(allMachines);
   $('health-state').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
   $('header-health').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
   $('updated-at').textContent = cdt && cdt.at ? cdt.at : '—';
