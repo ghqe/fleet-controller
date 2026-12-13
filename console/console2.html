@@ -40,10 +40,8 @@
   .status-dot { margin-right: .35rem; }
   .badge { margin-inline-start: 0 !important; vertical-align: middle; }
   #hl { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; white-space: nowrap; }
-  #health-state { display: flex; align-items: center; min-height: 2.2rem; }
   #header-health { display: inline-flex; align-items: center; vertical-align: middle; }
   #header-health .badge { font-size: .68rem; padding: .25em .55em; }
-  #health-state .badge { font-size: .8rem; padding: .3em .65em; }
   #fleet-status { line-height: 1.4; overflow-wrap: anywhere; }
   .cdt-table td[data-label="流量"] > div { align-items: center; min-height: 1.5rem; }
   .cdt-table td[data-label="流量"] .progress { align-self: center; margin: 0; flex: 1 1 0; width: auto; }
@@ -190,8 +188,7 @@
   @media (min-width: 768px) {
     .cdt-node .icon { width: 1.3rem; height: 1.3rem; }
   }
-  /* 四张总览卡统一高度与纵向节奏：标题/脚注同字号，数值同一水平，脚注贴底。 */
-  #overview .card { min-height: 9rem; }
+  /* 两张总览卡同一行，row-deck 自动等高；标题/脚注同字号，脚注贴底。 */
   #overview .card-body { display: flex; flex-direction: column; }
   #overview .stat-value { min-height: 1.75rem; display: flex; align-items: center; }
   #overview .card-body > .text-secondary.mt-1:last-child {
@@ -419,44 +416,20 @@
           </div>
 
           <div class="row row-deck row-cards" id="overview">
-            <div class="col-6 col-lg-3">
+            <div class="col-6">
               <div class="card">
                 <div class="card-body">
                   <div class="d-flex align-items-center justify-content-between">
-                    <div class="subheader">当前班次</div>
+                    <div class="subheader" title="按 fleet-control paused">当前班次 · <span id="online-count">—</span>/<span id="online-total">5</span> 在线</div>
                     <span class="text-secondary"><svg class="icon"><use href="#i-calendar"/></svg></span>
                   </div>
                   <div class="stat-value mt-2" id="shift-group">—</div>
+                  <div class="cdt-nodes mt-1" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
                   <div class="text-secondary small mt-1" id="shift-members">—</div>
                 </div>
               </div>
             </div>
-            <div class="col-6 col-lg-3">
-              <div class="card">
-                <div class="card-body">
-                  <div class="d-flex align-items-center justify-content-between">
-                    <div class="subheader">CDT 在线</div>
-                    <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
-                  </div>
-                  <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary"> / <span id="online-total">5</span></span></div>
-                  <div class="cdt-nodes mt-1" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
-                  <div class="text-secondary small mt-1">按 fleet-control paused</div>
-                </div>
-              </div>
-            </div>
-            <div class="col-6 col-lg-3">
-              <div class="card">
-                <div class="card-body">
-                  <div class="d-flex align-items-center justify-content-between">
-                    <div class="subheader">巡检</div>
-                    <span class="text-secondary"><svg class="icon"><use href="#i-check"/></svg></span>
-                  </div>
-                  <div class="stat-value mt-2" id="health-state">—</div>
-                  <div class="text-secondary small mt-1">只记录，不重启</div>
-                </div>
-              </div>
-            </div>
-            <div class="col-6 col-lg-3">
+            <div class="col-6">
               <div class="card">
                 <div class="card-body">
                   <div class="d-flex align-items-center justify-content-between">
@@ -1100,7 +1073,8 @@ function renderMachines(d, cdt) {
   $('online-count').textContent = allMachines.length ? onCount : '—';
   const ot = $('online-total'); if (ot) ot.textContent = allMachines.length || 5;
   renderCdtNodes(allMachines);
-  $('health-state').innerHTML = '<span class="' + (d.health.state === 'ok' ? 'text-green' : 'text-yellow') +
+  const hs = $('health-state');
+  if (hs) hs.innerHTML = '<span class="' + (d.health.state === 'ok' ? 'text-green' : 'text-yellow') +
     '"><span class="status-dot bg-' + (d.health.state === 'ok' ? 'green' : 'yellow') + '"></span>' + esc(d.health.state) + '</span>';
   $('header-health').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
   $('updated-at').textContent = cdt && cdt.at ? cdt.at : '—';
