@@ -1093,7 +1093,8 @@ function renderMachines(d, cdt) {
   const guard = {}; (d.machines || []).forEach(g => guard[g.name] = g);
   const s = (cdt && cdt.shift) || {};
   $('shift-group').textContent = s.group || '—';
-  $('shift-members').textContent = (s.members || []).join(' · ') || '—';
+  const members = (s.members || []).join(' · ');
+  $('shift-members').textContent = members ? '成员 ' + members : '—';
   const allMachines = (cdt && cdt.machines) ? cdt.machines : (d.machines || []);
   const onCount = allMachines.filter(m => !m.paused).length;
   $('online-count').textContent = allMachines.length ? onCount : '—';
