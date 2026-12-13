@@ -434,9 +434,15 @@
                 <div class="card-body">
                   <div class="d-flex align-items-center justify-content-between">
                     <div class="subheader">官方月流量</div>
-                    <span class="text-secondary"><svg class="icon"><use href="#i-activity"/></svg></span>
+                    <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
                   </div>
                   <div class="stat-value mt-2" id="stat-traffic">—</div>
+                  <div class="d-flex align-items-center gap-2 mt-1" title="官方月流量 / 5 台合计额度">
+                    <div class="progress flex-grow-1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                      <div class="progress-bar bg-green" id="stat-traffic-fill" style="width:0%"></div>
+                    </div>
+                    <span class="text-secondary small" id="stat-traffic-pct">—</span>
+                  </div>
                   <div class="text-secondary small mt-1" id="stat-traffic-sub">—</div>
                 </div>
               </div>
@@ -863,6 +869,20 @@ function renderFleet(f) {
     ' · errors ' + (s.errors == null ? '?' : s.errors) + ' · ' + (f.generated_at || '—');
   const st = $('stat-traffic'); if (st) st.textContent = gb(s.traffic_gb);
   const ss = $('stat-traffic-sub'); if (ss) ss.textContent = (s.accounts || 0) + ' 台 · running ' + (s.running || 0);
+  const used = Number(s.traffic_gb), limitGb = (Number(s.accounts) || 5) * 188;
+  const fill = $('stat-traffic-fill'), pctEl = $('stat-traffic-pct');
+  if (fill && pctEl) {
+    if (isFinite(used) && used >= 0 && limitGb > 0) {
+      const pct = Math.min(100, used / limitGb * 100);
+      fill.style.width = pct.toFixed(1) + '%';
+      fill.className = 'progress-bar ' + (pct >= 100 ? 'bg-red' : pct >= 80 ? 'bg-yellow' : 'bg-green');
+      if (fill.parentElement) fill.parentElement.setAttribute('aria-valuenow', pct.toFixed(1));
+      pctEl.textContent = pct.toFixed(1) + '%';
+      pctEl.title = gb(used) + ' / ' + limitGb + 'G 合计额度';
+    } else {
+      fill.style.width = '0%'; pctEl.textContent = '—';
+    }
+  }
 }
 
 function renderShiftPlan(p) {
