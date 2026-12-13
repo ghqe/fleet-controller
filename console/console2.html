@@ -194,7 +194,6 @@
   #overview .card { min-height: 9rem; }
   #overview .card-body { display: flex; flex-direction: column; }
   #overview .stat-value { min-height: 1.75rem; display: flex; align-items: center; }
-  #overview #health-state .badge { font-size: 1.2rem; padding: .22em .65em; }
   #overview .card-body > .text-secondary.mt-1:last-child {
     margin-top: auto !important; font-size: .75rem; line-height: 1.4;
   }
@@ -439,7 +438,7 @@
                     <div class="subheader">CDT 在线</div>
                     <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
                   </div>
-                  <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary fs-3"> / <span id="online-total">5</span></span></div>
+                  <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary"> / <span id="online-total">5</span></span></div>
                   <div class="cdt-nodes mt-1" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
                   <div class="text-secondary small mt-1">按 fleet-control paused</div>
                 </div>
@@ -1100,7 +1099,8 @@ function renderMachines(d, cdt) {
   $('online-count').textContent = allMachines.length ? onCount : '—';
   const ot = $('online-total'); if (ot) ot.textContent = allMachines.length || 5;
   renderCdtNodes(allMachines);
-  $('health-state').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
+  $('health-state').innerHTML = '<span class="' + (d.health.state === 'ok' ? 'text-green' : 'text-yellow') +
+    '"><span class="status-dot bg-' + (d.health.state === 'ok' ? 'green' : 'yellow') + '"></span>' + esc(d.health.state) + '</span>';
   $('header-health').innerHTML = '<span class="badge ' + (d.health.state === 'ok' ? 'bg-green-lt' : 'bg-yellow-lt') + '">' + esc(d.health.state) + '</span>';
   $('updated-at').textContent = cdt && cdt.at ? cdt.at : '—';
   const rows = (cdt && cdt.machines && cdt.machines.length) ? cdt.machines : (d.machines || []);
