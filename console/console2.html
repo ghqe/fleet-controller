@@ -176,25 +176,28 @@
     .cdt-table td[data-label="流量"] > div > .text-secondary { order: 1; flex: 0 0 auto; font-size: .68rem; }
     .cdt-table td[data-label="流量"] > div > .mono { order: 2; }
   }
-  .cdt-nodes { display: flex; align-items: center; gap: .4rem; flex-wrap: nowrap; min-height: 1.4rem; }
+  .cdt-nodes { display: flex; align-items: center; gap: .4rem; flex-wrap: nowrap; min-height: 1.15rem; }
   .cdt-node {
     display: inline-flex; align-items: center;
     color: var(--apple-secondary, #8b949e); opacity: .28;
     transition: color .2s, opacity .2s, filter .2s;
   }
-  .cdt-node .icon { width: 1.2rem; height: 1.2rem; }
+  .cdt-node .icon { width: 1.15rem; height: 1.15rem; }
   .cdt-node.on {
     color: var(--tblr-green, #2fb344); opacity: 1;
     filter: drop-shadow(0 0 4px rgba(47, 179, 68, .6));
   }
   @media (min-width: 768px) {
-    .cdt-node .icon { width: 1.35rem; height: 1.35rem; }
+    .cdt-node .icon { width: 1.3rem; height: 1.3rem; }
   }
-  /* 四张总览卡统一高度与内部纵向节奏：标题顶对齐、数值同一水平、脚注贴底。 */
-  #overview .card { min-height: 10.25rem; }
+  /* 四张总览卡统一高度与纵向节奏：标题/脚注同字号，数值同一水平，脚注贴底。 */
+  #overview .card { min-height: 9rem; }
   #overview .card-body { display: flex; flex-direction: column; }
-  #overview .stat-value { min-height: 2.2rem; display: flex; align-items: center; }
-  #overview .card-body > .text-secondary.mt-1:last-child { margin-top: auto !important; }
+  #overview .stat-value { min-height: 1.75rem; display: flex; align-items: center; }
+  #overview #health-state .badge { font-size: 1.2rem; padding: .22em .65em; }
+  #overview .card-body > .text-secondary.mt-1:last-child {
+    margin-top: auto !important; font-size: .75rem; line-height: 1.4;
+  }
 </style>
 <link rel="stylesheet" href="assets/tabler/tabler-apple.css?v=20261213a">
 </head>
@@ -437,7 +440,7 @@
                     <span class="text-secondary"><svg class="icon"><use href="#i-server"/></svg></span>
                   </div>
                   <div class="stat-value mt-2"><span id="online-count">—</span><span class="text-secondary fs-3"> / <span id="online-total">5</span></span></div>
-                  <div class="cdt-nodes mt-2" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
+                  <div class="cdt-nodes mt-1" id="cdt-nodes" role="img" aria-label="CDT 服务器状态"></div>
                   <div class="text-secondary small mt-1">按 fleet-control paused</div>
                 </div>
               </div>
