@@ -21,9 +21,13 @@ It **never** starts/stops instances, never edits the input config, and never
 prints AK/SK.
 
 It can send Telegram alerts on status transitions, traffic threshold crossings
-(80/90/95/100%) and collector-error transitions. Notifications use a full
+(80/90/95/100%) and confirmed collector errors. Notifications use a full
 fleet-summary format (status, public IP, traffic, bill, projection, threshold,
-evaluation) and the first run only seeds alert state silently.
+evaluation) and the first run only seeds alert state silently. Transient API
+errors are debounced: an error alert requires 3 consecutive failing cycles
+(with a 30-minute per-account cooldown) and recovery requires 2 consecutive
+clean cycles; error cycles keep the last valid status/traffic instead of
+flipping to Unknown/0.
 
 ## Why
 

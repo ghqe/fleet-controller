@@ -34,6 +34,14 @@ LOG = logging.getLogger("fleet-controller")
 STATE_VERSION = 1
 STOP = False
 ALERT_THRESHOLDS = (80, 90, 95, 100)
+# 2026-12-18：阿里云 API 偶发 timeout/429/connection reset 会让 error 状态来回翻转，
+# 原逻辑每次 error 变化都推一条完整汇总，凌晨一次抖动就刷 6-7 条。改为：
+#   · 连续 ERROR_CONFIRM_CYCLES 轮报错才推 error；同账号 ERROR_ALERT_COOLDOWN_SECONDS 冷却；
+#   · 连续 RECOVERY_CONFIRM_CYCLES 轮恢复才推一条恢复；
+#   · 报错轮不把 status/traffic 写成 Unknown/0，避免误判 status 变化。
+ERROR_CONFIRM_CYCLES = 3
+RECOVERY_CONFIRM_CYCLES = 2
+ERROR_ALERT_COOLDOWN_SECONDS = 1800
 DEFAULT_CONTROL = "/data/fleet-control.json"
 DEFAULT_REPORT = "/opt/scripts/config.json"
 
@@ -420,18 +428,23 @@ def format_summary(current: dict[str, Any], elapsed: float,
 
 def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
                 current: dict[str, Any], alert_path: str, elapsed: float = 0.0) -> None:
-    """Send only transitions/threshold crossings; first run seeds silently."""
+    """Send only confirmed transitions/threshold crossings; first run seeds silently."""
     if not (config.get("telegram") or {}).get("enabled"):
         return
     alerts = load_alert_state(alert_path)
     initialized = bool(alerts.get("initialized"))
     old_status = alerts.get("status") if isinstance(alerts.get("status"), dict) else {}
     old_level = alerts.get("traffic_level") if isinstance(alerts.get("traffic_level"), dict) else {}
-    old_error = alerts.get("error") if isinstance(alerts.get("error"), dict) else {}
+    old_err_streak = alerts.get("error_streak") if isinstance(alerts.get("error_streak"), dict) else {}
+    old_ok_streak = alerts.get("ok_streak") if isinstance(alerts.get("ok_streak"), dict) else {}
+    old_alerted = alerts.get("error_alerted") if isinstance(alerts.get("error_alerted"), dict) else {}
+    old_alert_at = alerts.get("error_alert_at") if isinstance(alerts.get("error_alert_at"), dict) else {}
     month = dt.datetime.now().strftime("%Y-%m")
     if alerts.get("month") != month:
         old_level = {}
+    now_epoch = int(time.time())
     new_status, new_level, new_error = {}, {}, {}
+    new_err_streak, new_ok_streak, new_alerted, new_alert_at = {}, {}, {}, {}
     events: list[tuple[str, str]] = []
     for a in current.get("accounts") or []:
         name = a.get("name")
@@ -441,21 +454,57 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
         # “监控已暂停”，状态变化却仍会触发推送，看起来像重复误报（2026-12-12）。
         if a.get("paused"):
             continue
-        status = str(a.get("status") or "Unknown")
-        new_status[name] = status
-        pct = a.get("traffic_percent")
-        lvl = alert_level(pct)
-        new_level[name] = lvl
-        has_error = bool(a.get("status_error") or a.get("traffic_error") or a.get("billing_error"))
+        status_err = bool(a.get("status_error"))
+        traffic_err = bool(a.get("traffic_error"))
+        billing_err = bool(a.get("billing_error"))
+        has_error = bool(status_err or traffic_err or billing_err)
         new_error[name] = has_error
+
+        # 报错轮保留上次有效 state，不把 Unknown / 0 当作真实状态变化。
+        if status_err or not a.get("status"):
+            status = old_status.get(name)
+        else:
+            status = str(a.get("status"))
+        if status is not None:
+            new_status[name] = status
+        pct = None if traffic_err else a.get("traffic_percent")
+        if pct is None:
+            lvl = int(old_level.get(name) or 0)
+        else:
+            lvl = alert_level(pct)
+        new_level[name] = lvl
+
+        err_streak = int(old_err_streak.get(name) or 0)
+        ok_streak = int(old_ok_streak.get(name) or 0)
+        alerted = bool(old_alerted.get(name, False))
+        last_alert_at = int(old_alert_at.get(name) or 0)
+        if has_error:
+            err_streak += 1
+            ok_streak = 0
+            if (not alerted and err_streak >= ERROR_CONFIRM_CYCLES
+                    and now_epoch - last_alert_at >= ERROR_ALERT_COOLDOWN_SECONDS):
+                if initialized:
+                    events.append(("error", name))
+                alerted = True
+                last_alert_at = now_epoch
+        else:
+            ok_streak += 1
+            err_streak = 0
+            if alerted and ok_streak >= RECOVERY_CONFIRM_CYCLES:
+                if initialized:
+                    events.append(("recovery", name))
+                alerted = False
+        new_err_streak[name] = err_streak
+        new_ok_streak[name] = ok_streak
+        new_alerted[name] = alerted
+        new_alert_at[name] = last_alert_at
+
         if not initialized:
             continue
-        if old_status.get(name) not in (None, status):
+        if status is not None and old_status.get(name) not in (None, status):
             events.append(("status", name))
-        if lvl > int(old_level.get(name) or 0):
+        if pct is not None and lvl > int(old_level.get(name) or 0):
             events.append(("traffic", name))
-        if old_error.get(name) is not None and bool(old_error.get(name)) != has_error:
-            events.append(("error", name))
     if initialized and events:
         send_telegram(config, format_summary(current, elapsed, events))
     write_alert_state(alert_path, {
@@ -464,6 +513,10 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
         "status": new_status,
         "traffic_level": new_level,
         "error": new_error,
+        "error_streak": new_err_streak,
+        "ok_streak": new_ok_streak,
+        "error_alerted": new_alerted,
+        "error_alert_at": new_alert_at,
         "updated_at": now_iso(),
     })
     if not initialized:

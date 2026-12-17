@@ -56,5 +56,71 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(fc.previous_bill(state, "missing"))
 
 
+class AlertTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "fleet-alert-state.json")
+        self.sent = []
+        self.orig_send = fc.send_telegram
+        fc.send_telegram = lambda cfg, text: self.sent.append(text) or True
+        self.cfg = {"telegram": {"enabled": True}, "interval_seconds": 70}
+
+    def tearDown(self):
+        fc.send_telegram = self.orig_send
+        self.tmp.cleanup()
+
+    def acct(self, name="HK-CDT1", status="Running", pct=5.0, error=None):
+        a = {
+            "name": name, "status": status, "public_ip": "1.2.3.4",
+            "traffic_gb": 9.4, "traffic_percent": pct,
+            "billing": {"amount": 0.2}, "bill_projected": 0.3,
+            "bill_threshold": 0.5, "bill_currency_symbol": "$",
+        }
+        if error:
+            a["status_error"] = error
+        return a
+
+    def alert(self, *accounts):
+        fc.maybe_alert(self.cfg, {}, {"accounts": list(accounts)}, self.path, 0.1)
+
+    def test_transient_error_flap_is_silent(self):
+        self.alert(self.acct())
+        self.alert(self.acct(status="Unknown", pct=None, error="timeout"))
+        self.alert(self.acct())
+        self.assertEqual(self.sent, [])
+
+    def test_error_needs_three_consecutive_cycles_and_recovery_two(self):
+        self.alert(self.acct())
+        self.alert(self.acct(status="Unknown", pct=None, error="timeout"))
+        self.alert(self.acct(status="Unknown", pct=None, error="timeout"))
+        self.assertEqual(self.sent, [])
+        self.alert(self.acct(status="Unknown", pct=None, error="timeout"))
+        self.assertEqual(len(self.sent), 1)
+        # one clean cycle is not enough for recovery
+        self.alert(self.acct())
+        self.assertEqual(len(self.sent), 1)
+        self.alert(self.acct())
+        self.assertEqual(len(self.sent), 2)
+
+    def test_status_transition_still_sends_immediately(self):
+        self.alert(self.acct())
+        self.alert(self.acct(status="Stopped"))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("⚫ Stopped", self.sent[0])
+
+    def test_repeat_error_within_cooldown_suppressed(self):
+        self.alert(self.acct())
+        for _ in range(3):
+            self.alert(self.acct(status="Unknown", pct=None, error="429"))
+        self.assertEqual(len(self.sent), 1)
+        self.alert(self.acct())
+        self.alert(self.acct())
+        self.assertEqual(len(self.sent), 2)
+        # error again right away: cooldown suppresses the repeated alert
+        for _ in range(3):
+            self.alert(self.acct(status="Unknown", pct=None, error="429"))
+        self.assertEqual(len(self.sent), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
