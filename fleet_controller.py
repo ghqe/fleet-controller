@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
@@ -52,6 +53,10 @@ ALIYUN_REQUEST_ATTEMPTS = 3
 ALIYUN_RETRY_BACKOFF_SECONDS = (1.0, 2.0)
 DEFAULT_CONTROL = "/data/fleet-control.json"
 DEFAULT_REPORT = "/opt/scripts/config.json"
+DEFAULT_OUTBOX = "/data/fleet-outbox.json"
+OUTBOX_MAX_SENT = 500
+OUTBOX_BASE_BACKOFF_SECONDS = 30
+OUTBOX_MAX_BACKOFF_SECONDS = 3600
 
 
 class ConfigError(ValueError):
@@ -500,6 +505,74 @@ def alert_level(pct: float | None) -> int:
     return level
 
 
+def load_outbox(path: str) -> dict[str, Any]:
+    data = load_state(path)
+    pending = data.get("pending") if isinstance(data.get("pending"), list) else []
+    sent = data.get("sent") if isinstance(data.get("sent"), dict) else {}
+    return {
+        "version": 1,
+        "pending": [p for p in pending if isinstance(p, dict) and p.get("id")],
+        "sent": {str(k): v for k, v in sent.items()},
+    }
+
+
+def save_outbox(path: str, box: dict[str, Any]) -> None:
+    write_state(path, box)
+
+
+def enqueue_notification(path: str, event_id: str, text: str, now: int | None = None) -> bool:
+    """Persist a notification once per stable event id (pending or recently sent)."""
+    now = int(time.time()) if now is None else int(now)
+    box = load_outbox(path)
+    if event_id in box["sent"] or any(p.get("id") == event_id for p in box["pending"]):
+        return False
+    box["pending"].append({
+        "id": event_id,
+        "text": text,
+        "created_at": now,
+        "attempts": 0,
+        "next_attempt_at": now,
+        "last_error": "",
+    })
+    save_outbox(path, box)
+    return True
+
+
+def flush_outbox(config: dict[str, Any], path: str, now: int | None = None) -> dict[str, int]:
+    """Deliver due outbox items with exponential backoff; persists across restarts."""
+    if not (config.get("telegram") or {}).get("enabled"):
+        return {"sent": 0, "failed": 0, "pending": len(load_outbox(path)["pending"])}
+    now = int(time.time()) if now is None else int(now)
+    box = load_outbox(path)
+    pending, sent_count, failed = [], 0, 0
+    for item in box["pending"]:
+        if int(item.get("next_attempt_at") or 0) > now:
+            pending.append(item)
+            continue
+        if send_telegram(config, str(item.get("text") or "")):
+            sent_count += 1
+            box["sent"][str(item["id"])] = now
+            LOG.info("outbox sent id=%s", item["id"])
+        else:
+            failed += 1
+            attempts = int(item.get("attempts") or 0) + 1
+            base = min(OUTBOX_MAX_BACKOFF_SECONDS,
+                       OUTBOX_BASE_BACKOFF_SECONDS * (2 ** (attempts - 1)))
+            delay = int(round(base + random.uniform(0, base * 0.2)))
+            item["attempts"] = attempts
+            item["next_attempt_at"] = now + delay
+            item["last_error"] = "telegram send failed"
+            pending.append(item)
+            LOG.warning("outbox send failed id=%s attempt=%d retry_in=%ss",
+                        item["id"], attempts, delay)
+    if len(box["sent"]) > OUTBOX_MAX_SENT:
+        keep = sorted(box["sent"].items(), key=lambda kv: kv[1], reverse=True)[:OUTBOX_MAX_SENT]
+        box["sent"] = dict(keep)
+    box["pending"] = pending
+    save_outbox(path, box)
+    return {"sent": sent_count, "failed": failed, "pending": len(pending)}
+
+
 def fmt_money(value: Any, symbol: str) -> str:
     if value is None:
         return "—"
@@ -554,7 +627,8 @@ def format_summary(current: dict[str, Any], elapsed: float,
 
 
 def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
-                current: dict[str, Any], alert_path: str, elapsed: float = 0.0) -> None:
+                current: dict[str, Any], alert_path: str, elapsed: float = 0.0,
+                outbox_path: str | None = None) -> None:
     """Send only confirmed transitions/threshold crossings; first run seeds silently."""
     if not (config.get("telegram") or {}).get("enabled"):
         return
@@ -641,7 +715,14 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
         else:
             should_send = bool(events)
         if should_send:
-            send_telegram(config, format_summary(current, elapsed, events))
+            text = format_summary(current, elapsed, events)
+            if outbox_path:
+                sig = "|".join("%s:%s" % (kind, name) for kind, name in events)
+                event_id = hashlib.sha256((sig + "\n" + text).encode("utf-8")).hexdigest()[:24]
+                if not enqueue_notification(outbox_path, event_id, text):
+                    LOG.info("outbox duplicate suppressed id=%s", event_id)
+            else:
+                send_telegram(config, text)
     write_alert_state(alert_path, {
         "initialized": True,
         "month": month,
@@ -680,12 +761,14 @@ def write_state(path: str, state: dict[str, Any]) -> None:
 
 def run_once(config: dict[str, Any], state_path: str, alert_path: str,
              control_path: str = DEFAULT_CONTROL,
-             report_path: str = DEFAULT_REPORT) -> dict[str, Any]:
+             report_path: str = DEFAULT_REPORT,
+             outbox_path: str = DEFAULT_OUTBOX) -> dict[str, Any]:
     started = time.time()
     previous = load_state(state_path)
     state = collect(config, previous, load_paused(control_path), load_thresholds(report_path))
-    maybe_alert(config, previous, state, alert_path, time.time() - started)
+    maybe_alert(config, previous, state, alert_path, time.time() - started, outbox_path)
     write_state(state_path, state)
+    flush_outbox(config, outbox_path)
     s = state["summary"]
     LOG.info("collected %s accounts: running=%s stopped=%s errors=%s traffic=%.3fGB",
              s["accounts"], s["running"], s["stopped"], s["errors"], s["traffic_gb"])
@@ -705,6 +788,7 @@ def main(argv=None) -> int:
     ap.add_argument("--alert-state", default="/data/fleet-alert-state.json")
     ap.add_argument("--control", default=DEFAULT_CONTROL)
     ap.add_argument("--report-config", default=DEFAULT_REPORT)
+    ap.add_argument("--outbox", default=DEFAULT_OUTBOX)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--test-telegram", action="store_true")
     ap.add_argument("--interval", type=int, default=0)
@@ -731,7 +815,7 @@ def main(argv=None) -> int:
         return 0 if ok else 1
     if args.once:
         try:
-            run_once(config, args.state, args.alert_state, args.control, args.report_config)
+            run_once(config, args.state, args.alert_state, args.control, args.report_config, args.outbox)
             return 0
         except Exception as exc:
             LOG.error("collector failed: %s", exc)
@@ -742,7 +826,7 @@ def main(argv=None) -> int:
              len(config["users"]), config["interval_seconds"])
     while not STOP:
         try:
-            run_once(config, args.state, args.alert_state, args.control, args.report_config)
+            run_once(config, args.state, args.alert_state, args.control, args.report_config, args.outbox)
         except Exception as exc:
             LOG.error("collector cycle failed: %s", exc)
         for _ in range(config["interval_seconds"]):

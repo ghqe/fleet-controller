@@ -81,6 +81,7 @@ class AlertTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.tmp.name, "fleet-alert-state.json")
+        self.outbox = os.path.join(self.tmp.name, "fleet-outbox.json")
         self.sent = []
         self.orig_send = fc.send_telegram
         fc.send_telegram = lambda cfg, text: self.sent.append(text) or True
@@ -102,7 +103,8 @@ class AlertTests(unittest.TestCase):
         return a
 
     def alert(self, *accounts):
-        fc.maybe_alert(self.cfg, {}, {"accounts": list(accounts)}, self.path, 0.1)
+        fc.maybe_alert(self.cfg, {}, {"accounts": list(accounts)}, self.path, 0.1, self.outbox)
+        fc.flush_outbox(self.cfg, self.outbox)
 
     def test_transient_error_flap_is_silent(self):
         self.alert(self.acct())
@@ -150,6 +152,72 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(self.sent, [])
         for _ in range(3):
             self.alert(self.acct(status="Unknown", pct=None, error="429"))
+        self.assertEqual(len(self.sent), 1)
+
+
+class OutboxTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "fleet-outbox.json")
+        self.cfg = {"telegram": {"enabled": True}}
+        self.orig_send = fc.send_telegram
+        self.sent = []
+        fc.send_telegram = lambda cfg, text: self.sent.append(text) or True
+
+    def tearDown(self):
+        fc.send_telegram = self.orig_send
+        self.tmp.cleanup()
+
+    def test_enqueue_dedupes_and_persists(self):
+        self.assertTrue(fc.enqueue_notification(self.path, "id1", "hello", now=100))
+        self.assertFalse(fc.enqueue_notification(self.path, "id1", "hello", now=101))
+        box = fc.load_outbox(self.path)
+        self.assertEqual(len(box["pending"]), 1)
+        self.assertEqual(box["pending"][0]["text"], "hello")
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+
+    def test_flush_retries_with_backoff_and_dedupe_after_send(self):
+        self.assertTrue(fc.enqueue_notification(self.path, "id1", "hello", now=100))
+        fc.send_telegram = lambda cfg, text: False
+        r = fc.flush_outbox(self.cfg, self.path, now=100)
+        self.assertEqual(r, {"sent": 0, "failed": 1, "pending": 1})
+        box = fc.load_outbox(self.path)
+        item = box["pending"][0]
+        self.assertEqual(item["attempts"], 1)
+        self.assertGreater(item["next_attempt_at"], 100)
+        # not due yet -> no attempt
+        r = fc.flush_outbox(self.cfg, self.path, now=item["next_attempt_at"] - 1)
+        self.assertEqual(r, {"sent": 0, "failed": 0, "pending": 1})
+        # due and send succeeds -> moved to sent, dedupe by id across reloads
+        fc.send_telegram = lambda cfg, text: self.sent.append(text) or True
+        r = fc.flush_outbox(self.cfg, self.path, now=item["next_attempt_at"])
+        self.assertEqual(r, {"sent": 1, "failed": 0, "pending": 0})
+        self.assertEqual(self.sent, ["hello"])
+        box = fc.load_outbox(self.path)
+        self.assertIn("id1", box["sent"])
+        self.assertFalse(fc.enqueue_notification(self.path, "id1", "hello", now=999))
+
+    def test_maybe_alert_survives_send_failure_and_retries_later(self):
+        acct = {
+            "name": "HK-CDT1", "status": "Running", "public_ip": "1.2.3.4",
+            "traffic_gb": 9.4, "traffic_percent": 5.0, "billing": {"amount": 0.2},
+            "bill_projected": 0.3, "bill_threshold": 0.5, "bill_currency_symbol": "$",
+        }
+        alert_path = os.path.join(self.tmp.name, "fleet-alert-state.json")
+        fc.maybe_alert(self.cfg, {}, {"accounts": [acct]}, alert_path, 0.1, self.path)
+        fc.flush_outbox(self.cfg, self.path)  # seed
+        self.assertEqual(fc.load_outbox(self.path)["pending"], [])
+        fc.send_telegram = lambda cfg, text: False
+        stopped = dict(acct, status="Stopped")
+        fc.maybe_alert(self.cfg, {}, {"accounts": [stopped]}, alert_path, 0.1, self.path)
+        r = fc.flush_outbox(self.cfg, self.path)
+        self.assertEqual(r["failed"], 1)
+        self.assertEqual(r["pending"], 1)
+        box = fc.load_outbox(self.path)
+        due = box["pending"][0]["next_attempt_at"]
+        fc.send_telegram = lambda cfg, text: self.sent.append(text) or True
+        r = fc.flush_outbox(self.cfg, self.path, now=due)
+        self.assertEqual(r, {"sent": 1, "failed": 0, "pending": 0})
         self.assertEqual(len(self.sent), 1)
 
 

@@ -33,7 +33,11 @@ network errors, HTTP 429 and 5xx. Paused (off-shift) accounts reuse their
 previous traffic/billing values and skip the CDT/billing API calls. Error
 cycles preserve the previous valid status/traffic/billing in state with
 `*_stale`/`*_error` markers. `notification_mode` supports `always` / `events`
-(default) / `errors` (only confirmed error notifications).
+(default) / `errors` (only confirmed error notifications). Notifications go
+through a persistent outbox (`/data/fleet-outbox.json`, 600): each notification
+has a stable event id for deduplication, send failures stay queued and retry
+with exponential backoff (`30s` doubling up to `3600s`), and pending items are
+flushed on every collector cycle and survive restarts.
 
 ## Why
 
