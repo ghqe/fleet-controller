@@ -12,7 +12,9 @@ import datetime as dt
 import json
 import logging
 import os
+import random
 import signal
+import socket
 import sys
 import time
 import urllib.error
@@ -42,6 +44,12 @@ ALERT_THRESHOLDS = (80, 90, 95, 100)
 ERROR_CONFIRM_CYCLES = 3
 RECOVERY_CONFIRM_CYCLES = 2
 ERROR_ALERT_COOLDOWN_SECONDS = 1800
+# 2026-12-18：补齐 guard/开源项目都有的 API 重试与超时上限，避免读超时/429 直接
+# 变成一轮 error（guard 用 3 次 1s/2s 退避；CDT-Monitor 用抖动指数退避 + 429/5xx 分类）。
+ALIYUN_API_CONNECT_TIMEOUT_SECONDS = 5
+ALIYUN_API_READ_TIMEOUT_SECONDS = 15
+ALIYUN_REQUEST_ATTEMPTS = 3
+ALIYUN_RETRY_BACKOFF_SECONDS = (1.0, 2.0)
 DEFAULT_CONTROL = "/data/fleet-control.json"
 DEFAULT_REPORT = "/opt/scripts/config.json"
 
@@ -91,6 +99,9 @@ def load_config(path: str) -> dict[str, Any]:
             },
         })
     telegram = raw.get("telegram") if isinstance(raw.get("telegram"), dict) else {}
+    notification_mode = str(raw.get("notification_mode") or "events").strip().lower()
+    if notification_mode not in ("always", "events", "errors"):
+        raise ConfigError("notification_mode must be always, events or errors")
     interval = int(raw.get("interval_seconds") or 60)
     cache = int(raw.get("billing_cache_seconds") or 3600)
     if interval < 10:
@@ -100,6 +111,7 @@ def load_config(path: str) -> dict[str, Any]:
     return {
         "interval_seconds": interval,
         "billing_cache_seconds": cache,
+        "notification_mode": notification_mode,
         "users": norm,
         "telegram": {
             "bot_token": str(telegram.get("bot_token") or ""),
@@ -111,7 +123,12 @@ def load_config(path: str) -> dict[str, Any]:
 
 
 def make_client(user: dict[str, Any], region: str | None = None) -> AcsClient:
-    return AcsClient(user["ak"], user["sk"], region or user["region"])
+    return AcsClient(
+        user["ak"], user["sk"], region or user["region"],
+        auto_retry=False,
+        connect_timeout=ALIYUN_API_CONNECT_TIMEOUT_SECONDS,
+        timeout=ALIYUN_API_READ_TIMEOUT_SECONDS,
+    )
 
 
 def redact(value: Any, user: dict[str, Any]) -> str:
@@ -122,12 +139,79 @@ def redact(value: Any, user: dict[str, Any]) -> str:
     return text[:500]
 
 
+def is_retryable_aliyun_error(exc: BaseException) -> bool:
+    """Transient network / 429 / 5xx errors worth retrying on a fresh request."""
+    pending = [exc]
+    seen = set()
+    markers = (
+        "connection aborted", "connection reset", "connection reset by peer",
+        "connection refused", "connection broken", "remote end closed connection",
+        "unexpected_eof_while_reading", "ssleoferror", "read timed out",
+        "connect timeout", "connection timed out", "timed out",
+        "http status: 429", "throttl", "http status: 500", "http status: 502",
+        "http status: 503", "http status: 504",
+    )
+    while pending:
+        current = pending.pop(0)
+        if not isinstance(current, BaseException) or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (ConnectionError, TimeoutError, socket.timeout)):
+            return True
+        status = None
+        try:
+            status = current.get_status()  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        if isinstance(status, int) and (status == 429 or 500 <= status < 600):
+            return True
+        text = str(current).lower()
+        if any(marker in text for marker in markers):
+            return True
+        pending.extend(
+            nested for nested in (
+                getattr(current, "__cause__", None),
+                getattr(current, "__context__", None),
+            ) if isinstance(nested, BaseException)
+        )
+        pending.extend(
+            nested for nested in getattr(current, "args", ())
+            if isinstance(nested, BaseException)
+        )
+    return False
+
+
+def _call_with_retry(user: dict[str, Any], label: str, func):
+    for attempt in range(1, ALIYUN_REQUEST_ATTEMPTS + 1):
+        try:
+            return func()
+        except Exception as exc:
+            if attempt >= ALIYUN_REQUEST_ATTEMPTS or not is_retryable_aliyun_error(exc):
+                raise
+            base = ALIYUN_RETRY_BACKOFF_SECONDS[attempt - 1]
+            delay = round(base + random.uniform(0, base * 0.5), 2)
+            LOG.warning("[%s] transient API error, retry %d/%d in %.2fs: %s",
+                        label, attempt + 1, ALIYUN_REQUEST_ATTEMPTS, delay,
+                        redact(exc, user)[:240])
+            time.sleep(delay)
+
+
+def _sdk_json(user: dict[str, Any], label: str, region: str | None, build_request) -> dict[str, Any]:
+    def once() -> dict[str, Any]:
+        req = build_request()
+        client = make_client(user, region)
+        return json.loads(client.do_action_with_exception(req).decode("utf-8"))
+    return _call_with_retry(user, label, once)
+
+
 def fetch_instance(user: dict[str, Any]) -> dict[str, Any]:
-    req = DescribeInstancesRequest()
-    req.set_protocol_type("https")
-    req.set_accept_format("json")
-    req.set_InstanceIds(json.dumps([user["instance_id"]]))
-    data = json.loads(make_client(user).do_action_with_exception(req).decode("utf-8"))
+    def build():
+        req = DescribeInstancesRequest()
+        req.set_protocol_type("https")
+        req.set_accept_format("json")
+        req.set_InstanceIds(json.dumps([user["instance_id"]]))
+        return req
+    data = _sdk_json(user, "ECS %s" % user["name"], None, build)
     instances = data.get("Instances", {}).get("Instance", [])
     if not instances:
         raise RuntimeError("instance not found")
@@ -150,14 +234,16 @@ def fetch_instance(user: dict[str, Any]) -> dict[str, Any]:
 
 
 def fetch_traffic_gb(user: dict[str, Any]) -> float:
-    req = CommonRequest()
-    req.set_protocol_type("https")
-    req.set_accept_format("json")
-    req.set_method("POST")
-    req.set_domain("cdt.aliyuncs.com")
-    req.set_version("2021-08-13")
-    req.set_action_name("ListCdtInternetTraffic")
-    data = json.loads(make_client(user, "cn-hangzhou").do_action_with_exception(req).decode("utf-8"))
+    def build():
+        req = CommonRequest()
+        req.set_protocol_type("https")
+        req.set_accept_format("json")
+        req.set_method("POST")
+        req.set_domain("cdt.aliyuncs.com")
+        req.set_version("2021-08-13")
+        req.set_action_name("ListCdtInternetTraffic")
+        return req
+    data = _sdk_json(user, "CDT %s" % user["name"], "cn-hangzhou", build)
     details = data.get("TrafficDetails") or []
     total = sum(float(item.get("Traffic", 0) or 0) for item in details if isinstance(item, dict))
     return round(total / (1024.0 ** 3), 6)
@@ -167,19 +253,22 @@ def fetch_bill(user: dict[str, Any]) -> dict[str, Any] | None:
     billing = user["billing"]
     if not billing.get("enabled") or not billing.get("endpoint") or not billing.get("region"):
         return None
-    req = CommonRequest()
-    req.set_protocol_type("https")
-    req.set_accept_format("json")
-    req.set_method("POST")
-    req.set_domain(billing["endpoint"])
-    req.set_version("2017-12-14")
-    req.set_action_name("DescribeInstanceBill")
-    req.add_query_param("BillingCycle", dt.datetime.now().strftime("%Y-%m"))
-    req.add_query_param("InstanceID", user["instance_id"])
-    req.add_query_param("ProductCode", "ecs")
-    req.add_query_param("PageNum", "1")
-    req.add_query_param("PageSize", "300")
-    data = json.loads(make_client(user, billing["region"]).do_action_with_exception(req).decode("utf-8"))
+
+    def build():
+        req = CommonRequest()
+        req.set_protocol_type("https")
+        req.set_accept_format("json")
+        req.set_method("POST")
+        req.set_domain(billing["endpoint"])
+        req.set_version("2017-12-14")
+        req.set_action_name("DescribeInstanceBill")
+        req.add_query_param("BillingCycle", dt.datetime.now().strftime("%Y-%m"))
+        req.add_query_param("InstanceID", user["instance_id"])
+        req.add_query_param("ProductCode", "ecs")
+        req.add_query_param("PageNum", "1")
+        req.add_query_param("PageSize", "300")
+        return req
+    data = _sdk_json(user, "BILL %s" % user["name"], billing["region"], build)
     if data.get("Success") is False:
         raise RuntimeError("%s: %s" % (data.get("Code") or "BSS", data.get("Message") or "failed"))
     body = data.get("Data") or {}
@@ -253,6 +342,8 @@ def collect(config: dict[str, Any], previous: dict[str, Any],
     accounts = []
     running = stopped = errors = 0
     total_traffic = 0.0
+    prev_rows = {a.get("name"): a for a in (previous.get("accounts") or [])
+                 if isinstance(a, dict) and a.get("name")}
     for user in config["users"]:
         row: dict[str, Any] = {
             "name": user["name"],
@@ -261,6 +352,12 @@ def collect(config: dict[str, Any], previous: dict[str, Any],
             "site": user["site"],
             "traffic_limit_gb": user["traffic_limit_gb"],
         }
+        try:
+            is_paused = bool((paused or {}).get(user["name"], False))
+        except Exception:
+            is_paused = False
+        row["paused"] = is_paused
+        prev_row = prev_rows.get(user["name"]) or {}
         try:
             inst = fetch_instance(user)
             row["status"] = inst["status"]
@@ -272,26 +369,52 @@ def collect(config: dict[str, Any], previous: dict[str, Any],
                 stopped += 1
         except Exception as exc:
             errors += 1
-            row["status"] = "Unknown"
             row["status_error"] = redact(exc, user)
-        try:
-            traffic = fetch_traffic_gb(user)
+            if prev_row.get("status"):
+                row["status"] = prev_row["status"]
+                row["public_ip"] = prev_row.get("public_ip", "")
+                row["instance_type"] = prev_row.get("instance_type", "")
+                row["status_stale"] = True
+            else:
+                row["status"] = "Unknown"
+            if row["status"] == "Running":
+                running += 1
+            else:
+                stopped += 1
+        paused_traffic = prev_row.get("traffic_gb") if is_paused else None
+        if paused_traffic is not None:
+            # 暂停（非当班）机器复用上一轮流量，减少 cdt.aliyuncs.com 调用与 429 压力。
+            traffic = float(paused_traffic)
             row["traffic_gb"] = traffic
+            row["traffic_cached"] = True
             total_traffic += traffic
             if user["traffic_limit_gb"]:
                 row["traffic_percent"] = round(traffic / user["traffic_limit_gb"] * 100, 2)
-        except Exception as exc:
-            row["traffic_gb"] = None
-            row["traffic_error"] = redact(exc, user)
-        try:
-            row["paused"] = bool((paused or {}).get(user["name"], False))
-        except Exception:
-            row["paused"] = False
+        else:
+            try:
+                traffic = fetch_traffic_gb(user)
+                row["traffic_gb"] = traffic
+                total_traffic += traffic
+                if user["traffic_limit_gb"]:
+                    row["traffic_percent"] = round(traffic / user["traffic_limit_gb"] * 100, 2)
+            except Exception as exc:
+                row["traffic_error"] = redact(exc, user)
+                if prev_row.get("traffic_gb") is not None:
+                    traffic = float(prev_row["traffic_gb"])
+                    row["traffic_gb"] = traffic
+                    row["traffic_stale"] = True
+                    total_traffic += traffic
+                    if user["traffic_limit_gb"]:
+                        row["traffic_percent"] = round(traffic / user["traffic_limit_gb"] * 100, 2)
+                else:
+                    row["traffic_gb"] = None
         try:
             old = previous_bill(previous, user["name"])
             cache_ttl = config["billing_cache_seconds"]
             if not user["billing"].get("enabled"):
                 row["billing"] = None
+            elif is_paused and isinstance(prev_row.get("billing"), dict):
+                row["billing"] = dict(prev_row["billing"], cached=True)
             elif (old and old.get("checked_epoch")
                     and time.time() - int(old["checked_epoch"]) < cache_ttl
                     and old.get("billing_cycle") == dt.datetime.now().strftime("%Y-%m")):
@@ -299,8 +422,12 @@ def collect(config: dict[str, Any], previous: dict[str, Any],
             else:
                 row["billing"] = fetch_bill(user)
         except Exception as exc:
-            row["billing"] = None
             row["billing_error"] = redact(exc, user)
+            if isinstance(prev_row.get("billing"), dict):
+                row["billing"] = dict(prev_row["billing"], cached=True, stale=True)
+                row["billing_stale"] = True
+            else:
+                row["billing"] = None
         th = (thresholds or {}).get(user["instance_id"]) or {}
         b = row.get("billing") or {}
         row["bill_threshold"] = th.get("threshold", 0.5)
@@ -505,8 +632,16 @@ def maybe_alert(config: dict[str, Any], previous: dict[str, Any],
             events.append(("status", name))
         if pct is not None and lvl > int(old_level.get(name) or 0):
             events.append(("traffic", name))
-    if initialized and events:
-        send_telegram(config, format_summary(current, elapsed, events))
+    if initialized:
+        mode = config.get("notification_mode") or "events"
+        if mode == "always":
+            should_send = True
+        elif mode == "errors":
+            should_send = any(kind == "error" for kind, _ in events)
+        else:
+            should_send = bool(events)
+        if should_send:
+            send_telegram(config, format_summary(current, elapsed, events))
     write_alert_state(alert_path, {
         "initialized": True,
         "month": month,

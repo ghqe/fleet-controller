@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -38,6 +39,26 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "config.json")
             Path(p).write_text(json.dumps({"users": [{"name": "x"}]}), encoding="utf-8")
+            with self.assertRaises(fc.ConfigError):
+                fc.load_config(p)
+
+    def test_notification_mode_loaded_and_validated(self):
+        base = {
+            "interval_seconds": 60,
+            "billing_cache_seconds": 3600,
+            "users": [{
+                "name": "HK-CDT1", "ak": "AK", "sk": "SK",
+                "region": "cn-hongkong", "instance_id": "i-1",
+                "traffic_limit_gb": 188, "billing": {},
+            }],
+        }
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "config.json")
+            Path(p).write_text(json.dumps(dict(base, notification_mode="errors")), encoding="utf-8")
+            self.assertEqual(fc.load_config(p)["notification_mode"], "errors")
+            Path(p).write_text(json.dumps(base), encoding="utf-8")
+            self.assertEqual(fc.load_config(p)["notification_mode"], "events")
+            Path(p).write_text(json.dumps(dict(base, notification_mode="loud")), encoding="utf-8")
             with self.assertRaises(fc.ConfigError):
                 fc.load_config(p)
 
@@ -120,6 +141,124 @@ class AlertTests(unittest.TestCase):
         for _ in range(3):
             self.alert(self.acct(status="Unknown", pct=None, error="429"))
         self.assertEqual(len(self.sent), 2)
+
+    def test_errors_mode_suppresses_status_and_traffic_events(self):
+        self.cfg["notification_mode"] = "errors"
+        self.alert(self.acct())
+        self.alert(self.acct(status="Stopped"))
+        self.alert(self.acct(status="Stopped", pct=85.0))
+        self.assertEqual(self.sent, [])
+        for _ in range(3):
+            self.alert(self.acct(status="Unknown", pct=None, error="429"))
+        self.assertEqual(len(self.sent), 1)
+
+
+class StatePreservationTests(unittest.TestCase):
+    def test_error_cycles_keep_previous_valid_state(self):
+        user = {"name": "HK-CDT1", "instance_id": "i-1", "region": "cn-hongkong",
+                "site": "HK", "traffic_limit_gb": 188,
+                "billing": {"enabled": True, "endpoint": "business.aliyuncs.com",
+                            "region": "cn-hangzhou", "currency_code": "USD",
+                            "currency_symbol": "$"}}
+        cfg = {"interval_seconds": 60, "billing_cache_seconds": 3600, "users": [user]}
+        prev = {"accounts": [{
+            "name": "HK-CDT1", "status": "Running", "public_ip": "47.243.7.242",
+            "instance_type": "ecs.t6", "traffic_gb": 12.5, "traffic_percent": 6.65,
+            "billing": {"amount": 0.22, "checked_epoch": int(time.time()) - 4000,
+                        "billing_cycle": time.strftime("%Y-%m")},
+        }]}
+        orig = (fc.fetch_instance, fc.fetch_traffic_gb, fc.fetch_bill)
+
+        def boom(user):
+            raise TimeoutError("read timed out")
+
+        fc.fetch_instance = fc.fetch_traffic_gb = fc.fetch_bill = boom
+        try:
+            state = fc.collect(cfg, prev, {"HK-CDT1": False}, {})
+        finally:
+            fc.fetch_instance, fc.fetch_traffic_gb, fc.fetch_bill = orig
+        row = state["accounts"][0]
+        self.assertEqual(row["status"], "Running")
+        self.assertTrue(row["status_stale"])
+        self.assertTrue(row["status_error"])
+        self.assertEqual(row["traffic_gb"], 12.5)
+        self.assertTrue(row["traffic_stale"])
+        self.assertTrue(row["traffic_error"])
+        self.assertEqual(row["billing"]["amount"], 0.22)
+        self.assertTrue(row["billing_stale"])
+        self.assertTrue(row["billing_error"])
+
+
+class RetryTests(unittest.TestCase):
+    def test_retryable_error_classification(self):
+        self.assertTrue(fc.is_retryable_aliyun_error(TimeoutError("read timed out")))
+        self.assertTrue(fc.is_retryable_aliyun_error(
+            RuntimeError("ServerException:HTTP Status: 429 Error:Throttling")))
+        self.assertTrue(fc.is_retryable_aliyun_error(
+            RuntimeError("ServerException:HTTP Status: 503 Error:ServiceUnavailable")))
+        self.assertFalse(fc.is_retryable_aliyun_error(
+            RuntimeError("InvalidAccessKeyId.NotFound")))
+
+    def test_call_with_retry_recovers_after_two_transient_failures(self):
+        calls = []
+        old_sleep = fc.time.sleep
+        fc.time.sleep = lambda s: None
+        try:
+            def flaky():
+                calls.append(1)
+                if len(calls) < 3:
+                    raise TimeoutError("read timed out")
+                return "ok"
+            self.assertEqual(fc._call_with_retry(
+                {"name": "HK-CDT1", "ak": "AK", "sk": "SK"}, "test", flaky), "ok")
+        finally:
+            fc.time.sleep = old_sleep
+        self.assertEqual(len(calls), 3)
+
+
+class PausedPollingTests(unittest.TestCase):
+    def test_paused_skips_traffic_and_billing_api(self):
+        calls = []
+        orig = (fc.fetch_instance, fc.fetch_traffic_gb, fc.fetch_bill)
+
+        def fake_inst(user):
+            calls.append(("inst", user["name"]))
+            return {"status": "Stopped", "public_ip": "", "instance_type": ""}
+
+        def fake_tr(user):
+            calls.append(("tr", user["name"]))
+            return 1.0
+
+        def fake_bill(user):
+            calls.append(("bill", user["name"]))
+            return {"amount": 0.1, "checked_epoch": int(time.time()),
+                    "billing_cycle": time.strftime("%Y-%m")}
+
+        def user(name):
+            return {"name": name, "instance_id": "i-" + name, "region": "cn-hongkong",
+                    "site": "HK", "traffic_limit_gb": 188,
+                    "billing": {"enabled": True, "endpoint": "business.aliyuncs.com",
+                                "region": "cn-hangzhou", "currency_code": "USD",
+                                "currency_symbol": "$"}}
+
+        fc.fetch_instance, fc.fetch_traffic_gb, fc.fetch_bill = fake_inst, fake_tr, fake_bill
+        try:
+            cfg = {"interval_seconds": 60, "billing_cache_seconds": 3600,
+                   "users": [user("A"), user("P")]}
+            prev = {"accounts": [{
+                "name": "P", "traffic_gb": 5.25, "traffic_percent": 2.79,
+                "billing": {"amount": 0.2, "checked_epoch": int(time.time()),
+                            "billing_cycle": time.strftime("%Y-%m")},
+            }]}
+            state = fc.collect(cfg, prev, {"A": False, "P": True}, {})
+        finally:
+            fc.fetch_instance, fc.fetch_traffic_gb, fc.fetch_bill = orig
+        self.assertIn(("tr", "A"), calls)
+        self.assertNotIn(("tr", "P"), calls)
+        self.assertNotIn(("bill", "P"), calls)
+        p_row = next(a for a in state["accounts"] if a["name"] == "P")
+        self.assertEqual(p_row["traffic_gb"], 5.25)
+        self.assertTrue(p_row["paused"])
 
 
 if __name__ == "__main__":

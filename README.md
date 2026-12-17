@@ -27,7 +27,13 @@ evaluation) and the first run only seeds alert state silently. Transient API
 errors are debounced: an error alert requires 3 consecutive failing cycles
 (with a 30-minute per-account cooldown) and recovery requires 2 consecutive
 clean cycles; error cycles keep the last valid status/traffic instead of
-flipping to Unknown/0.
+flipping to Unknown/0. Aliyun SDK calls disable implicit retries, use bounded
+connect/read timeouts, and retry up to 3 times with 1s/2s + jitter backoff on
+network errors, HTTP 429 and 5xx. Paused (off-shift) accounts reuse their
+previous traffic/billing values and skip the CDT/billing API calls. Error
+cycles preserve the previous valid status/traffic/billing in state with
+`*_stale`/`*_error` markers. `notification_mode` supports `always` / `events`
+(default) / `errors` (only confirmed error notifications).
 
 ## Why
 
